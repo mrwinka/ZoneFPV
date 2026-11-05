@@ -7,6 +7,9 @@ for i=1,3 do
     allowed['/Game/_Stalker_2/VFX/Environment/Leaves/'..name..'.'..name]='leaves'
 end
 allowed['/Game/_Stalker_2/VFX/Player/NS_Character_Crow.NS_Character_Crow']='crows'
+local canonicalPaths={};for path in pairs(allowed)do
+    canonicalPaths[path:lower()]=path;canonicalPaths[path:gsub('%.([^%.]+)$',':%1'):lower()]=path
+end
 local function invoke(o,k,...)
     return o[k](o,...)
 end
@@ -19,6 +22,21 @@ local function valid(o)return call(o,'IsValid')==true end
 local function address(o)return valid(o) and call(o,'GetAddress') or nil end
 local function same(a,b)
     local id=address(a);return id~=nil and id==address(b)
+end
+local function templatePath(asset)
+    local full=call(asset,'GetFullName')
+    if type(full)~='string'then return nil end
+    if #full>1024 then return false end
+    local label,path=full:match('^(%S+) (/.+)$')
+    if label~='NiagaraSystem'and label~='Object'then return nil end
+    local canonical=path and canonicalPaths[path:lower()]
+    if not canonical then return false end
+    local class=call(asset,'GetClass')
+    if not valid(class)or call(class,'IsAnyClass')~=true then return nil end
+    local classPath=call(class,'GetFullName')
+    classPath=type(classPath)=='string'and(classPath:match('^%S+ (/.+)$')or classPath)
+    if classPath~='/Script/Niagara.NiagaraSystem'and classPath~='/Script/Niagara:NiagaraSystem'then return nil end
+    return canonical
 end
 local function assets()
     local found={}
@@ -79,7 +97,7 @@ end
 function M.start(s,root,log,now)
     if s.worldLeaves or not valid(s.world) or not s.origin then return end
     local g={root=root,entries={},counts={leaves=0,crows=0},report={},statusAt=now+5,statusRemaining=2,
-        lodAt=now+1,previewSupported=lodAvailable(),assets=assets()};s.worldLeaves=g
+        lodAt=now+1,previewSupported=lodAvailable(),assets={}};s.worldLeaves=g
     local checked=0
     local ok,err=pcall(function()
         local objects=FindAllOf('DynamicEnvironmentNiagaraComponent')
@@ -89,7 +107,16 @@ function M.start(s,root,log,now)
             checked=checked+1;if checked>32 or #g.entries>=6 then break end
             if valid(c) and same(call(c,'GetWorld'),s.world) then
                 local owner=call(c,'GetOwner');local asset=call(c,'GetAsset')
-                local assetPath=path(g.assets,asset);local kind=allowed[assetPath]
+                -- Inspect only GetAsset metadata from this fresh world source.
+                -- Resolve the four fixed templates once only if a wrapper
+                -- lacks exact native metadata; never search absent templates
+                -- before seeing an eligible component.
+                local assetPath=templatePath(asset)
+                if assetPath==nil then
+                    if not g.assetsResolved then g.assets=assets();g.assetsResolved=true end
+                    assetPath=path(g.assets,asset)
+                end
+                local kind=allowed[assetPath]
                 if valid(owner) and not same(owner,s.pawn) and kind and g.counts[kind]<3 then
                     local p=call(c,'K2_GetComponentLocation')
                     local x,y,z=p and p.X,p and p.Y,p and p.Z
@@ -104,13 +131,16 @@ function M.start(s,root,log,now)
                         -- partial native call failure. Never change shared assets.
                         g.entries[#g.entries+1]=e
                         g.counts[kind]=g.counts[kind]+1
+                        assert(current(s,e),'native particle source changed during metadata')
                         if type(e.scalability)=='boolean' and e.scalability then
                             e.scalabilityOwned=true;c:SetAllowScalability(false)
                         end
                         if type(e.localPlayer)=='boolean' and not e.localPlayer then
+                            assert(current(s,e),'native particle source changed before local-player override')
                             e.localPlayerOwned=true;c:SetForceLocalPlayerEffect(true)
                         end
                         if e.previewEligible then
+                            assert(current(s,e),'native particle source changed before LOD override')
                             lodDistance(e,s.origin)
                         end
                         report(g,e.kind..': '..e.path..'; active='..tostring(call(c,'IsActive'))..

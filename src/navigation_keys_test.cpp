@@ -19,10 +19,10 @@ int main(){
     fs::create_directories(root);
     assert(navigationKeys::publish(root,state,true,false,false));
     std::ifstream packet(root/L"pda-navigation.txt");
-    int version=0,focus=0,q=0,e=0;ULONGLONG seq=0,qSeq=0,eSeq=0,end=0;long long epoch=0;std::string extra;
-    assert(packet>>version>>seq>>epoch>>focus>>q>>e>>qSeq>>eSeq>>end);
+    int version=0,focus=0,q=0,e=0,mouse=0;ULONGLONG seq=0,qSeq=0,eSeq=0,mouseSeq=0,end=0;long long epoch=0;std::string extra;
+    assert(packet>>version>>seq>>epoch>>focus>>q>>e>>qSeq>>eSeq>>mouse>>mouseSeq>>end);
     assert(!(packet>>extra));packet.close();
-    assert(version==1&&seq==state.sequence&&end==seq&&epoch>0&&focus==1&&q==0&&e==0&&qSeq==2&&eSeq==1);
+    assert(version==2&&mouse==0&&mouseSeq==0&&seq==state.sequence&&end==seq&&epoch>0&&focus==1&&q==0&&e==0&&qSeq==2&&eSeq==1);
     assert(!fs::exists(root/L"pda-navigation.tmp"));
     assert(fs::remove(root/L"pda-navigation.txt")&&fs::remove(root));
     std::cout<<"PASS short PDA taps, held keys, focus return and atomic keyboard packet publication\n";

@@ -11,7 +11,9 @@ local function fixture(initial)
         return text:sub(1,limit+1)
     end
     function fs.write(name,text)
-        calls.write=calls.write+1;assert(name==temp,'Only our temporary path may be truncated')
+        calls.write=calls.write+1
+        assert(name==temp or name==root..'osd-layout-export.txt.pda.tmp'
+            or name:match('^fixture/osd%-profile%-[1-4]%.txt%.pda%.tmp$'),'Only a fixed owned temporary path may be truncated')
         if hooks.write then local handled,a,b=hooks.write(name,text);if handled then return a,b end end
         files[name]=text;return true
     end
@@ -42,8 +44,8 @@ local function legacy(config,version)
     for i=1,count do local e=config.items[i];result[#result+1]=string.format('%.17g %.17g %d %d %d',e.x,e.y,e.size,e.color,e.visible and 1 or 0)end
     return table.concat(result,'\n')..'\n'
 end
-local baseline=M.defaults();assert(M.version==8 and M.itemCount==15 and #baseline.items==15)
-assert(#M.fonts==8 and #M.styles==6 and #M.colorNames==5)
+local baseline=M.defaults();assert(M.version==9 and M.itemCount==15 and #baseline.items==15)
+assert(#M.fonts==8 and #M.styles==6 and #M.colorNames==12)
 assert(baseline.items[5].id==4 and baseline.items[5].visible and baseline.downCrossVisible and baseline.downCrossStyle==4)
 assert(baseline.items[12].size==14 and baseline.items[13].color==3 and baseline.items[14].color==2)
 assert(not baseline.items[9].visible and not baseline.items[10].visible)
@@ -51,7 +53,7 @@ baseline.items[1].x=0;assert(M.defaults().items[1].x==.14,'Defaults must not sha
 baseline=M.defaults()
 -- Compare the authoritative native default table rather than only our fixture.
 local source=assert(io.open('src/osd.h','rb'));local native=source:read('*a');source:close()
-assert(native:find('f<<"8 "',1,true)and native:find('inline constexpr int itemCount=15',1,true))
+assert(native:find('f<<"9 "',1,true)and native:find('inline constexpr int itemCount=15',1,true))
 local body=assert(native:match('defaults={(.-)};'));local nativeItems={}
 for x,y,size,color,visible in body:gmatch('{([%d%.]+),([%d%.]+),(%d+),(%d+),(%a+)}')do
     nativeItems[#nativeItems+1]={tonumber(x),tonumber(y),tonumber(size),tonumber(color),visible=='true'}
@@ -65,44 +67,44 @@ customized.downCrossStyle=5;customized.downCrossVisible=false
 for i,e in ipairs(customized.items)do e.x=i/20;e.y=1-i/20;e.size=14+i;e.color=i%5;e.visible=i%2==0 end
 for version=1,8 do
     local text=legacy(customized,version);local config=assert(M.parse(text))
-    assert(config.version==8 and config.sourceVersion==version and not config.enabled and config.crossStyle==2)
+    assert(config.version==9 and config.sourceVersion==version and not config.enabled and config.crossStyle==2)
     assert(config.fontChoice==(version>=2 and 7 or 0))
     assert(config.downCrossStyle==(version>=6 and 5 or 4)and config.downCrossVisible==(version<7))
     local count=version>=8 and 15 or version>=5 and 14 or version==4 and 13 or version==3 and 11 or 10
     for i,e in ipairs(config.items)do local expected=i<=count and customized.items[i]or baseline.items[i]
         assert(e.x==expected.x and e.y==expected.y and e.size==expected.size and e.color==expected.color and e.visible==expected.visible)
     end
-    assert(M.parse(assert(M.serialize(config))).sourceVersion==8,'Explicit future edits migrate legacy layouts to native v8')
+    assert(M.parse(assert(M.serialize(config))).sourceVersion==9,'Explicit future edits migrate legacy layouts to native v9')
 end
 local current=assert(M.serialize(customized));assert(M.parse(current).items[14].size==28)
-local malformed={current:gsub('^8','9'),current..'trailing',current:gsub('^8 0 2','7 2 2'),
-    current:gsub('^8 0 2','7 0 6'),current:gsub('^8 0 2 7','8 0 2 8'),current:gsub('8 0 2 7 5 0','8 0 2 7 6 0',1),
-    current:gsub('8 0 2 7 5 0','8 0 2 7 5 2',1),current:match('^(.-)\n[^\n]+\n$'),'',string.rep(' ',4097),
+local malformed={current:gsub('^9','10'),current..'trailing',current:gsub('^9 0 2','7 2 2'),
+    current:gsub('^9 0 2','7 0 6'),current:gsub('^9 0 2 7','8 0 2 8'),current:gsub('9 0 2 7 5 0','8 0 2 7 6 0',1),
+    current:gsub('9 0 2 7 5 0','8 0 2 7 5 2',1),current:match('^(.-)\n[^\n]+\n$'),'',string.rep(' ',4097),
     current:gsub('0.05','nan',1),current:gsub('0.05','inf',1),current:gsub('0.05','0x1',1),
     current:gsub('0.05','-0.1',1),current:gsub('0.05','1.1',1),current:gsub(' 15 1 0',' 13 1 0',1),
     current:gsub(' 15 1 0',' 73 1 0',1),current:gsub(' 15 1 0',' 15.0 1 0',1),
-    current:gsub(' 15 1 0',' 15 5 0',1),(current:gsub(' 15 1 0',' 15 1 2',1))}
+    current:gsub(' 15 1 0',' 15 12 0',1),(current:gsub(' 15 1 0',' 15 1 2',1))}
 for _,text in ipairs(malformed)do assert(not M.parse(text),'Invalid layout accepted: '..text:sub(1,80))end
 assert(not M.parse(nil)and not M.parse({}))
 local exponent=current:gsub('\n%S+','\n5e-2',1);assert(M.parse(exponent).items[1].x==.05,'Finite decimal scientific coordinates match native reader')
 local invalid=M.defaults();invalid.items[1].x=0/0;assert(not M.serialize(invalid))
 invalid=M.defaults();invalid.items[14].size=math.huge;assert(not M.serialize(invalid))
-print('PASS pda_osd eight native versions/defaults/strict parser')
+print('PASS pda_osd eight legacy versions/current9/defaults/strict parser')
 do
     local original=legacy(customized,7);local c,files,_,_,_,path=fixture(original)
     local before=c:snapshot();assert(before.items[15].label=='Батарея дрона'and before.items[15].x==.22 and before.items[15].visible)
     assert(c:execute('selectItem',{id=14})and c:execute('position',{id=14,x=.42,y=.32}))
     assert(c:execute('size',{id=14,value=28})and c:execute('color',{id=14,value=3})and c:execute('item',{id=14,field='visible',value=false}))
-    local saved=assert(M.parse(files[path]));assert(saved.sourceVersion==8 and saved.items[15].x==.42 and saved.items[15].size==28 and not saved.items[15].visible)
+    local saved=assert(M.parse(files[path]));assert(saved.sourceVersion==9 and saved.items[15].x==.42 and saved.items[15].size==28 and not saved.items[15].visible)
     for i=1,14 do local a,b=before.items[i],saved.items[i]
         assert(a.x==b.x and a.y==b.y and a.size==b.size and a.color==b.color and a.visible==b.visible,'Battery edits preserve older indicator '..i)
     end
 end
-print('PASS independent battery indicator selection/drag/style/visibility and lossless v7-to-v8 migration')
+print('PASS independent battery indicator selection/drag/style/visibility and lossless v7-to-v9 migration')
 
 do
     local c,files,calls,_,time,path=fixture(current);local initial=copy(calls)
-    local snap=c:snapshot();assert(snap.status=='loaded'and snap.sourceVersion==8 and snap.fontChoice==7)
+    local snap=c:snapshot();assert(snap.status=='loaded'and snap.sourceVersion==9 and snap.fontChoice==7)
     assert(c:execute('selectItem',{id=13})and c.execute('previewDown',{value=true}))
     local preview,previewCalls=M.preview,0
     M.preview=function(...)previewCalls=previewCalls+1;return preview(...)end
@@ -129,7 +131,7 @@ do
     local text=legacy(customized,3);local c,files,calls,_,_,path=fixture(text)
     assert(c:execute('fontChoice',{value=7})and calls.write==0 and files[path]==text,'Opening or a no-op must not silently migrate legacy files')
     assert(c:execute('downCrossVisible',{value=false}));local migrated=assert(M.parse(files[path]))
-    assert(migrated.sourceVersion==8 and migrated.fontChoice==7 and migrated.items[11].x==customized.items[11].x
+    assert(migrated.sourceVersion==9 and migrated.fontChoice==7 and migrated.items[11].x==customized.items[11].x
         and migrated.items[12].size==14 and not migrated.downCrossVisible,'Explicit edits retain legacy siblings and add native missing defaults')
 end
 print('PASS pda_osd read-only bounded refresh/migration/partial-file retention')
@@ -172,7 +174,7 @@ do
         {'item',{id=0,field='unknown',value=1}},{'item',{id=0,field='size',value=14.5}},
         {'item',{id=0,field='x',value=0/0}},{'item',{id=0,field='x',value=math.huge}},
         {'position',{id=0,x=1.001,y=0}},{'selectItem',{id=-1}},{'previewDown',{value='false'}},{'unknown',{}},
-        {'item',{id=0,field='color',value=5}}})do
+        {'item',{id=0,field='color',value=12}}})do
         assert(not c:execute(request[1],request[2])and files[path]==readonly,'Invalid command must not alter persisted bytes')
     end
     assert(not c:execute(nil,{})and not c:execute('enabled',nil))
@@ -297,11 +299,95 @@ do
     assert(saved.items[14].x==s.items[14].x,'One release changes only the chosen item')
 end
 print('PASS pda_osd preview hit order/hidden items/grab offsets/clamped single-release edits')
+do
+    local seen={};for _,group in ipairs(M.groups)do for _,id in ipairs(group.ids)do
+        assert(not seen[id]and id>=0 and id<15);seen[id]=true
+    end end
+    for id=0,14 do assert(seen[id],'Workbench library must use every actual native indicator once')end
+    assert(M.matchesSearch('Батарея дрона','БАТАРЕЯ')and M.matchesSearch('Скорость','скор')
+        and M.matchesSearch('HOME','home')and not M.matchesSearch('Скорость','высота'))
+    assert(not M.matchesSearch('Скорость',string.char(255)),'Malformed UTF-8 cannot become an empty wildcard')
+    local w=M.workbench();assert(w.library.x+w.library.w<w.preview.x and w.preview.x+w.preview.w<w.properties.x
+        and w.search.y+w.search.h<w.library.y and w.properties.y+w.properties.h<=.915
+        and w.preview.y+w.preview.h<w.profiles.y and w.profiles.y+w.profiles.h<w.help.y)
+    local minimal=assert(M.preset(3));assert(not minimal.items[4].visible and minimal.items[15].visible)
+    assert(not M.preset(0)and not M.preset(4))
+end
+print('PASS Studio workbench actual15 library/search/grouping and separate left/center/right columns')
+do
+ assert(M.sizeAt(-1,200)==14 and M.sizeAt(0,200)==14 and M.sizeAt(100,200)==43
+  and M.sizeAt(200,200)==72 and M.sizeAt(999,200)==72)
+ for _,v in ipairs({math.huge,-math.huge,0/0,'20'})do assert(M.sizeAt(v,200)==nil and M.sizeAt(20,v)==nil)end
+ assert(M.sizeAt(20,0)==nil and M.sizeAt(20,1)==nil)
+ local c=M.colorRGB(1);assert(c[1]==80 and c[2]==255 and c[3]==110);c[1]=0
+ assert(M.colorRGB(1)[1]==80 and M.colorRGB(12)==nil and M.colorRGB(.5)==nil)
+ print('PASS mouse font size clamps and rejects invalid geometry; exact color palette cannot be mutated by the UI')
+end
+do
+    local c,files,calls,_,_,path=fixture(current);local untouched='fixture/osd-profile-2.txt'
+    files[untouched]=M.serialize(M.defaults())
+    local original=files[path];local other=files[untouched]
+    assert(c:execute('profileSave',{id=4}));local saved=files['fixture/osd-profile-4.txt']
+    assert(saved==current and files[path]==original and files[untouched]==other and c:snapshot().selectedProfile==4)
+    assert(c:execute('position',{id=0,x=.777,y=.333}))
+    assert(c:execute('profileLoad',{id=4})and files[path]==current and c:snapshot().items[1].x==.05)
+    local reopened=M.new('fixture/',{fs={read=function(name)return files[name],files[name]and nil or 'missing'end},clock=function()return 0 end})
+    assert(reopened:snapshot().profiles[4].state=='saved','Saved profiles survive a new controller')
+    assert(c:execute('profileLoad',{id=3})and not c:snapshot().items[4].visible and c:snapshot().selectedProfile==3)
+    assert(files['fixture/osd-profile-3.txt']==nil,'Loading a built-in preset cannot create or overwrite its saved slot')
+    assert(c:execute('exportLayout',{}));local exported=files['fixture/osd-layout-export.txt']
+    assert(exported==files[path]and files[untouched]==other)
+    files['fixture/osd-layout-import.txt']=legacy(customized,7)
+    assert(c:execute('importLayout',{})and M.parse(files[path]).sourceVersion==9 and c:snapshot().fontChoice==7)
+    assert(files['fixture/osd-layout-import.txt']==legacy(customized,7),'Import source remains byte-preserved')
+    assert(calls.write>0)
+end
+print('PASS real profile save/reopen/load/presets and v9 export/legacy import without sibling changes')
+do
+    for _,bad in ipairs({'not a profile',string.rep(' ',4097),current..'extra'})do
+        local c,files,calls,_,_,path=fixture(current);files['fixture/osd-layout-import.txt']=bad
+        local writes=calls.write;local ok,reason=c:execute('importLayout',{})
+        assert(not ok and reason=='invalid_import'and calls.write==writes and files[path]==current)
+    end
+    local c,files,calls,hooks,_,path=fixture(current);local profile='fixture/osd-profile-4.txt'
+    files[profile]='private unrelated text';local writes=calls.write
+    local ok,reason=c:execute('profileSave',{id=4})
+    assert(not ok and reason=='invalid_profile'and files[profile]=='private unrelated text'and calls.write==writes)
+    files[profile]=nil;files[profile..'.pda.rollback']=current
+    ok,reason=c:execute('profileSave',{id=4});assert(not ok and reason=='profile_recovery_needed'and calls.write==writes)
+    files[profile..'.pda.rollback']=nil
+    hooks.read=function(name)if name==profile then return true,nil,'io_error','denied'end end
+    ok,reason=c:execute('profileSave',{id=4});assert(not ok and reason=='read_failed'and calls.write==writes)
+    hooks.read=nil;files[profile]=current
+    hooks.afterRename=function(from,to)if from==profile and to==profile..'.pda.rollback'then
+        files[profile]=M.serialize(M.defaults())
+    end end
+    ok,reason=c:execute('profileSave',{id=4})
+    assert(not ok and reason=='conflict'and files[profile]==M.serialize(M.defaults())and files[path]==current,
+        'Concurrent saved profile replacement wins over rollback')
+    files[profile]=current;files[profile..'.pda.rollback']=nil
+    hooks.afterRename=function(from,to)if from==profile and to==profile..'.pda.rollback'then files[profile]='foreign invalid text'end end
+    ok,reason=c:execute('profileSave',{id=4})
+    assert(not ok and reason=='conflict'and files[profile]=='foreign invalid text'and files[profile..'.pda.rollback']==current,
+        'Even an invalid concurrent archive replacement is preserved beside the exact recovery copy')
+    assert(not c:execute('profileSave',{id='../outside'})and not c:execute('profileLoad',{id=0}))
+    hooks.afterRename=nil;files[profile]=current;files[profile..'.pda.rollback']=nil
+    hooks.rename=function(from,to)if from==profile..'.pda.tmp'then return true,nil,'commit failed'end end
+    ok,reason=c:execute('profileSave',{id=4})
+    assert(not ok and reason=='commit_failed'and files[profile]==current and files[profile..'.pda.rollback']==nil,
+        'A failed profile commit restores its exact previous bytes using its own archive paths')
+    hooks.rename=nil;files[profile]=nil
+    hooks.read=function(name)if name==profile..'.pda.rollback'then return true,nil,'io_error','denied'end end
+    writes=calls.write;ok,reason=c:execute('profileSave',{id=4})
+    assert(not ok and reason=='profile_recovery_needed'and calls.write==writes,'An unreadable recovery file cannot be treated as absent')
+end
+print('PASS profile/import validation, visible error reasons and concurrent-file preservation')
 if arg and arg[1]then
     -- Optional isolated directory created by the caller. Never overwrite an
     -- existing layout or transaction file outside this test's ownership.
     local root=arg[1];if not root:match('[/\\]$')then root=root..'/'end
-    for _,name in ipairs({'osd-layout.txt','osd-layout.pda.tmp','osd-layout.pda.rollback'})do
+    for _,name in ipairs({'osd-layout.txt','osd-layout.pda.tmp','osd-layout.pda.rollback','osd-profile-4.txt',
+        'osd-profile-4.txt.pda.tmp','osd-profile-4.txt.pda.rollback','osd-layout-export.txt','osd-layout-import.txt'})do
         local f=io.open(root..name,'rb');if f then f:close();error('Real-I/O fixture must be empty: '..name)end
     end
     local c=M.new(root,{clock=function()return 0 end})
@@ -310,12 +396,21 @@ if arg and arg[1]then
     assert(c:execute('position',{id=13,x=.12345678901234566,y=.9876543210123456}))
     assert(c:execute('downCrossVisible',{value=false}))
     local reopened=M.new(root);local saved=reopened:snapshot()
-    assert(saved.sourceVersion==8 and saved.fontChoice==7 and saved.crossStyle==5 and not saved.downCrossVisible)
+    assert(saved.sourceVersion==9 and saved.fontChoice==7 and saved.crossStyle==5 and not saved.downCrossVisible)
     assert(saved.items[14].x==.12345678901234566 and saved.items[14].y==.9876543210123456)
+    assert(c:execute('profileSave',{id=4})and c:execute('exportLayout',{}))
+    assert(c:execute('position',{id=13,x=.4,y=.3})and c:execute('profileLoad',{id=4}))
+    assert(c:snapshot().items[14].x==.12345678901234566)
+    assert(c:execute('profileSave',{id=4}),'Windows archive overwrite uses verified backup and rename')
+    local export=assert(io.open(root..'osd-layout-export.txt','rb'));local text=export:read(4097);export:close()
+    local import=assert(io.open(root..'osd-layout-import.txt','wb'));assert(import:write(text));assert(import:close())
+    assert(c:execute('position',{id=13,x=.6,y=.7})and c:execute('importLayout',{}))
+    assert(c:snapshot().items[14].x==.12345678901234566)
     for _,name in ipairs({'osd-layout.pda.tmp','osd-layout.pda.rollback'})do
         local f=io.open(root..name,'rb');if f then f:close();error('Real-I/O transaction leaked: '..name)end
     end
     assert(os.remove(root..'osd-layout.txt'))
+    for _,name in ipairs({'osd-profile-4.txt','osd-layout-export.txt','osd-layout-import.txt'})do assert(os.remove(root..name))end
     print('PASS pda_osd real Windows io.open/write/close/rename/reopen precision and cleanup')
 end
 print('PASS pda_osd inline complete editor, legacy native compatibility and rollback-safe latest-state saves')

@@ -8,7 +8,7 @@ local function validHit(hit)
     local p=hit and hit.Location
     return p and finite(p.X) and finite(p.Y) and finite(p.Z)
 end
-function M.update(s,system,enabled,now,log)
+function M.update(s,system,enabled,now,log,resolveBody)
     if not enabled then s.radioObstruction=nil;return 0 end
     local cache=s.radioObstruction
     if not cache then cache={penalty=0,next=0};s.radioObstruction=cache end
@@ -17,7 +17,10 @@ function M.update(s,system,enabled,now,log)
     local from,to=cm(s.origin),cm(s.flight.p)
     local dx,dy,dz=to.X-from.X,to.Y-from.Y,to.Z-from.Z
     if dx*dx+dy*dy+dz*dz<100^2 then cache.penalty=0;return 0 end
-    local ok,blocked,first=pcall(collision.trace,system,s,from,to,2)
+    local ignore={s.pawn,s.camera}
+    local ownedBody=resolveBody and resolveBody(s)
+    if ownedBody then ignore[#ignore+1]=ownedBody end
+    local ok,blocked,first=pcall(collision.traceRadio,system,s,from,to,2,ignore)
     if not ok then
         if not cache.warned then cache.warned=true;log('Radio obstacle queries unavailable: '..tostring(blocked)) end
         cache.penalty=0;return 0
@@ -26,7 +29,7 @@ function M.update(s,system,enabled,now,log)
     if blocked and validHit(first) then
         -- A reverse query measures the occupied span. Several walls and deep
         -- buildings weaken reception more than a single exposed surface.
-        local reversed,reverse,last=pcall(collision.trace,system,s,to,from,2)
+        local reversed,reverse,last=pcall(collision.traceRadio,system,s,to,from,2,ignore)
         if reversed and reverse and validHit(last) then
             local a,b=first.Location,last.Location
             local span=math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2)/100

@@ -91,7 +91,8 @@ assert(session.visualGuard==nil and nativeActive and nativeArms==originalArms an
     'existing seven-key flight scope transfers to recovery without downgrading or rearming')
 assert(not modifier.disabled and modifier.Alpha==.4 and cameraManager.bEnableColorScaling)
 assert(cameraComponent.PostProcessSettings.VignetteIntensity==.5 and not cameraComponent.PostProcessSettings.bOverride_VignetteIntensity)
-assert(fog['r.Fog']==2 and fog['r.VolumetricFog']==1 and fog['r.LocalFogVolume']==3 and removed==registered)
+assert(fog['r.Fog']==2 and fog['r.VolumetricFog']==1 and fog['r.LocalFogVolume']==3 and registered==5 and removed==0,
+    'all five inert shared feedback pairs survive exit without retaining a session; weather restores')
 camera.invalid=true;cameraComponent.invalid=true;pc.invalid=true
 local effects={shakes=shakes,fades=fades,disabled=disabled,enabled=enabled,console=console,registered=registered,reads=reads,scans=scans}
 local firstRecoveryWrite=#writes
@@ -173,6 +174,11 @@ guard=dofile('mod/Scripts/visual_guard.lua');world.invalid=nil;now=100
 local assets={}
 local function asset(path,label)
     local value=object();function value:GetFName()return FName(label)end
+    local package=path:match('^(.-)%.');local outer=object()
+    function outer:GetFName()return FName(package)end
+    function outer:GetFullName()return 'Package '..package end
+    function value:GetOuter()return outer end
+    function value:GetFullName()return (path:find('CamShakeConcussion',1,true)and'BlueprintGeneratedClass 'or path:find('SFX_Concussion_Start',1,true)and'AkAudioEvent 'or'MaterialInstanceConstant ')..path end
     assets[path]=value;return value
 end
 local concussionParent=asset('/Game/_Stalker_2/Materials/PostProcess/Concussion/MI_PP_Concussion.MI_PP_Concussion','MI_PP_Concussion')
@@ -228,6 +234,9 @@ function pcm:StopAllInstancesOfCameraShake(class,immediate)
     classShakeStops=classShakeStops+1;activeShakes[class]=nil
 end
 local controller=object({PlayerCameraManager=pcm});local localPawn=object()
+controller.Pawn=localPawn
+function controller:GetWorld()return world end
+function localPawn:GetWorld()return world end
 local nativeManager=object({PlayerCameraManager=pcm,CameraComponent=localComponent})
 local foreignManager=object({PlayerCameraManager=object(),CameraComponent=otherComponent})
 local droneComponent=object({PostProcessSettings={VignetteIntensity=.5,bOverride_VignetteIntensity=false},PostProcessBlendWeight=.8})
@@ -291,7 +300,7 @@ assert(blinkMID.scalars[indices.BlinkAlpha]==.41 and radiationMID.scalars[indice
 assert(foreignSuppression.scalars[suppressionIndex]==1.23 and otherComponent.PostProcessSettings.WeightedBlendables.Array[1].Weight==.8,
     'global same-parent material must be restored, not retained without owned camera membership')
 assert(not visualTargets[foreignSuppression:GetAddress()..':'..suppressionIndex])
-assert(not ownedAudio and foreignAudio and not activeShakes[shake1]and not activeShakes[shake2]and activeShakes[normalShake])
+assert(foreignAudio and activeShakes[normalShake],'unrelated effects remain untouched during staggered initial discovery')
 local unchanged={allShakeStops=allShakeStops,allFades=allFades,registered=registered}
 local beforeBlocked=nativeBlocked
 droneCamera.invalid=true;droneComponent.invalid=true
@@ -309,10 +318,10 @@ for frame=1,99 do
     assert(suppressionMID.scalars[suppressionIndex]==.88 and suppressionHDRMID.scalars[suppressionIndex]==.94 and lateMID.scalars[suppressionIndex]==.62,
         'same-named unused MID parameters must not be modified')
     assert(rows[1].Weight==0 and rows[2].Weight==0 and rows[3].Weight==0 and rows[7].Weight==0)
-    assert(not activeShakes[shake1]and not activeShakes[shake2]and activeShakes[normalShake])
+    if frame>=5 then assert(not activeShakes[shake1]and not activeShakes[shake2]and activeShakes[normalShake])end
     assert(foreignLate.scalars[suppressionIndex]==.91 and rows[5].Weight==.95 and foreignAudio)
 end
-assert(nativeBlocked-beforeBlocked>=198 and classShakeStops>=200 and audioStops>25)
+assert(nativeBlocked-beforeBlocked>=198 and classShakeStops>=196 and audioStops>25)
 assert(globalMIDScans==0 and nativeCameraScans==1 and allShakeStops==unchanged.allShakeStops and allFades==unchanged.allFades and registered==unchanged.registered)
 -- The fallback also corrects direct raw writes bypassing a synthetic native setter.
 values[suppressionIndex]=.8;now=105.009;guard.updateRecovery(now,world,controller)
@@ -377,7 +386,7 @@ local exactPaths={
     '/Game/_STALKER2/Audio/WwiseAudio/Events/Effects/Concussion/SFX_Concussion_Start.SFX_Concussion_Start',
 }
 local hiddenAssets={}
-for _,path in ipairs(exactPaths)do hiddenAssets[path]=assert(assets[path]);assets[path]=nil end
+for _,path in ipairs(exactPaths)do hiddenAssets[path]=assert(assets[path]);hiddenAssets[path].invalid=true;assets[path]=nil end
 local assetLoads={}
 LoadAsset=function(path)
     error('blocking asset loads are forbidden in visual recovery: '..path)
@@ -386,9 +395,9 @@ activeShakes[shake1]=true;activeShakes[shake2]=true;ownedAudio=true
 now=160;assert(guard.beginRecovery({world=world,pc=controller,pawn=localPawn},now))
 for _,path in ipairs(exactPaths)do assert(not assetLoads[path])end
 assert(activeShakes[shake1]and activeShakes[shake2]and ownedAudio and activeShakes[normalShake]and foreignAudio)
--- The game then loads/uses the assets itself; bounded registry retry discovers
+-- The game then loads/uses the assets itself; bounded sparse registry fallback discovers
 -- them without issuing a load, and retires only the same exact feedback.
-for _,path in ipairs(exactPaths)do assets[path]=hiddenAssets[path]end
+for _,path in ipairs(exactPaths)do hiddenAssets[path].invalid=nil;assets[path]=hiddenAssets[path]end
 for frame=1,99 do
     now=160+frame*.05;activeShakes[shake1]=true;activeShakes[shake2]=true
     assert(guard.updateRecovery(now,world,controller))
@@ -401,17 +410,17 @@ print('PASS recovery registry misses never block asset streaming; exact late gam
 -- A Blueprint asset is not a TSubclassOf camera shake. Reject that loader result
 -- instead of invoking an unrelated/wrong object or widening to all camera shakes.
 local wrongBlueprint=object();function wrongBlueprint:GetFName()return FName('CamShakeConcussion')end
-assets[exactPaths[1]]=wrongBlueprint
+shake1.invalid=true;assets[exactPaths[1]]=wrongBlueprint
 activeShakes[shake1]=true;activeShakes[shake2]=true
 now=170;assert(guard.beginRecovery({world=world,pc=controller,pawn=localPawn},now))
 assert(activeShakes[shake1]and not activeShakes[shake2]and activeShakes[normalShake])
-assets[exactPaths[1]]=shake1
+shake1.invalid=nil;assets[exactPaths[1]]=shake1
 now=171;assert(guard.updateRecovery(now,world,controller)and not activeShakes[shake1])
 now=175;assert(not guard.updateRecovery(now,world,controller))
 print('PASS v45 generated-class identity rejects raw Blueprint assets and safely accepts later exact class availability')
 
 -- Permanently missing assets stay registry-only inside the original deadline.
-for _,path in ipairs(exactPaths)do assets[path]=nil;assetLoads[path]=0 end
+for _,path in ipairs(exactPaths)do hiddenAssets[path].invalid=true;assets[path]=nil;assetLoads[path]=0 end
 LoadAsset=function(path)
     assetLoads[path]=assetLoads[path]+1;error('unexpected synchronous load')
 end
@@ -419,7 +428,7 @@ now=180;assert(guard.beginRecovery({world=world,pc=controller,pawn=localPawn},no
 for frame=1,99 do now=180+frame*.05;assert(guard.updateRecovery(now,world,controller))end
 for _,path in ipairs(exactPaths)do assert(assetLoads[path]==0,'a missing optional feedback variant must never load from disk')end
 now=185;assert(not guard.updateRecovery(now,world,controller))
-for _,path in ipairs(exactPaths)do assert(assetLoads[path]==0);assets[path]=hiddenAssets[path]end
+for _,path in ipairs(exactPaths)do assert(assetLoads[path]==0);hiddenAssets[path].invalid=nil;assets[path]=hiddenAssets[path]end
 LoadAsset=nil
 print('PASS missing shake/event assets never cause blocking loads, cannot extend recovery or touch unrelated assets')
 

@@ -8,6 +8,8 @@ function methods:GetClass()return self.class end
 function methods:GetFName()return {ToString=function()return self.name end}end
 function methods:GetAllChildren()return self.children or {}end
 function methods:GetVisibility()return self.visibility or 0 end
+function methods:GetIsEnabled()return self.enabled~=false end
+function methods:SetIsEnabled(v)assert(not self.failEnabled,'Unsupported enabled state');self.enabled=v;self.changed=(self.changed or 0)+1 end
 function methods:GetRenderOpacity()return self.opacity or 1 end
 function methods:GetColorAndOpacity()assert(not self.noGetter,'Getter is not reflected');return self.color end
 function methods:SetColorAndOpacity(v)assert(not self.failColor,'Unsupported color');self.color=v;self.ColorAndOpacity=v;self.changed=(self.changed or 0)+1 end
@@ -59,6 +61,9 @@ end
 function methods:AddChild(w)
     assert(self==fixture.container,'Only native SlotContainer may parent the clone')
     assert(w.SelectLine.visibility==2,'Clone enters native navigation unselected')
+    assert(not w:GetIsEnabled()and not w.Button:GetIsEnabled()and w:GetVisibility()==2 and w.Button:GetVisibility()==2,
+        'New owned wrapper and button must be disabled and collapsed before native insertion')
+    assert(w.bShouldEnableClick==false and w.bShouldEnableHover==false,'Native insertion cannot temporarily enable click/hover')
     w.parent=self;self.children[#self.children+1]=w;w.Slot=slot()
     if fixture.proxySlots then w.Slot.failSetters=true end
     if fixture.failSlot then
@@ -91,6 +96,7 @@ function methods:Create(context,class,owner)
     end
     if fixture.failText then w.ButtonText.failText=true end
     if fixture.failColor then w.ButtonText.CommonTextObj.failColor=true end
+    if fixture.failEnabled then w.failEnabled=true end
     if fixture.noFont then w.ButtonText.CommonTextObj.failFont=true end
     return w
 end
@@ -119,12 +125,18 @@ local function nativeUnchanged(f,count)
     assert(#f.container.children==count,'All native tabs must remain')
     for i=1,count do
         local w=f.siblings[i]
-        assert(w.parent==f.container and not w.removed and not w.changed and not w.ButtonText.changed and not w.ButtonText.CommonTextObj.changed and not w.SelectLine.changed and not w.Notify.changed,'Native tab mutated')
+        assert(w.parent==f.container and not w.removed and not w.changed and not w.Button.changed and not w.ButtonText.changed and not w.ButtonText.CommonTextObj.changed and not w.SelectLine.changed and not w.Notify.changed,'Native tab mutated')
     end
     assert(not f.view.Switcher.changed and not f.view.Switcher.removed,'Switcher must not be touched by tab clone')
 end
 local f=setup();local tab,err=create();assert(tab,err)
 assert(creates==1 and tab.widget.lifecycle and tab.button==tab.widget.Button and tab.widget.parent==f.container)
+assert(not tab.available and not tab.widget:GetIsEnabled()and not tab.button:GetIsEnabled()
+    and tab.widget:GetVisibility()==2 and tab.button:GetVisibility()==2
+    and not tab.widget.bShouldEnableClick and not tab.widget.bShouldEnableHover,'New tab starts inert until the owner authorizes its availability')
+assert(tab:setActive(true)and not tab.available and not tab.widget:GetIsEnabled()and not tab.button:GetIsEnabled()
+    and tab.widget:GetVisibility()==2 and tab.button:GetVisibility()==2,'Selection styling must not enable or reveal an unavailable tab')
+assert(tab:setActive(false))
 assert(tab.widget.bEnableLocalisation==false and tab.widget.ButtonLocalizationSID=='' and tab.widget.bEnableSelectAnimation==true)
 assert(tab.widget.SetStyleIdHover=='PDAHover'and tab.widget.SetStyleIdUnHover=='PDAUnHover')
 assert(tab.widget.ButtonText.TextSettings==f.siblings[1].ButtonText.TextSettings
@@ -138,6 +150,14 @@ assert(tab.widget.ButtonText.CommonTextObj.Font==font,'Reuse complete exact nati
 local selectedSibling
 for _,w in ipairs(f.siblings)do if w.SelectLine.visibility==0 then selectedSibling=w;break end end
 assert(tab.widget.SelectLine.Brush==selectedSibling.SelectLine.Brush,'Use the native selected glow resource')
+local function nativeEligible(wrapper)
+    return wrapper:GetVisibility()~=1 and wrapper:GetVisibility()~=2
+        and wrapper:GetIsEnabled()and wrapper.Button:GetIsEnabled()and wrapper.bShouldEnableClick~=false
+end
+assert(tab:setAvailable(true)and tab.available and tab.widget:GetIsEnabled()and tab.button:GetIsEnabled()
+    and tab.widget:GetVisibility()==0 and tab.button:GetVisibility()==0
+    and tab.widget.bShouldEnableClick and tab.widget.bShouldEnableHover,'Explicit availability enables only the owned wrapper/button')
+assert(nativeEligible(tab.widget),'Enabled ZoneFPV remains an ordinary navigation candidate')
 local function nativeStyleEvent(hover,selection)
     local style=nativeStyles[hover and tab.widget.SetStyleIdHover or tab.widget.SetStyleIdUnHover]or defaultStyle
     tab.widget.ButtonText.CommonTextObj:SetFont(style.Font)
@@ -163,19 +183,53 @@ assert(tab:setActive(true)and tab:isSelected(),'Explicit selection can restore t
 for _,v in ipairs({0,3,4})do tab.widget.SelectLine.visibility=v;assert(tab:isSelected())end
 for _,v in ipairs({1,2,5})do tab.widget.SelectLine.visibility=v;assert(not tab:isSelected())end
 tab.widget.SelectLine.visibility=0;tab.widget.SelectLine.opacity=0;assert(not tab:isSelected());tab.widget.SelectLine.opacity=1
-tab:destroy();tab:destroy();assert(tab.widget.removed==1 and not tab:setActive(true));nativeUnchanged(f,6)
+for _=1,20 do
+    assert(tab:setAvailable(false)and not tab.available and not tab.widget:GetIsEnabled()and not tab.button:GetIsEnabled()
+        and tab.widget:GetVisibility()==0 and tab.button:GetVisibility()==0
+        and not tab.widget.bShouldEnableClick and not tab.widget.bShouldEnableHover,'Revoked availability keeps a visible but disabled owned entry')
+    assert(tab.widget:GetRenderOpacity()==.45 and tab.widget.SelectLine.visibility==2 and tab.widget.Notify.visibility==2,
+        'Unavailable entry is dim with no selected line or notification')
+    assert(not nativeEligible(tab.widget),'Visible disabled entry must be skipped by native navigation eligibility')
+    assert(tab:setActive(true)and not tab:isSelected()and not tab.widget:GetIsEnabled()and tab.widget:GetVisibility()==0
+        and tab.widget.SelectLine.visibility==2,'Selected styling cannot bypass revoked availability or restore the glow')
+    assert(tab:setAvailable(true)and tab.widget:GetIsEnabled()and tab.button:GetIsEnabled()and tab.widget:GetRenderOpacity()==1)
+end
+tab:destroy();tab:destroy();assert(tab.widget.removed==1 and not tab:setActive(true)and not tab:setAvailable(true));nativeUnchanged(f,6)
 tab=assert(create());assert(creates==2,'Explicit destroy permits a fresh binding');tab:destroy();nativeUnchanged(f,6)
 f=setup(7);tab=assert(create());assert(#f.container.children==8,'Adding a seventh/eighth tab must not replace natives');tab:destroy();nativeUnchanged(f,7)
 f=setup();f.proxySlots=true;f.noFont=true;tab=assert(create());for _,k in ipairs(keys)do assert(tab.widget.Slot[k]==f.siblings[1].Slot[k])end;tab:destroy();nativeUnchanged(f,6)
 f=setup();for _,w in ipairs(f.siblings)do w.SelectLine.visibility=2 end
-tab=assert(create());assert(tab:setActive(true));assert(tab.widget.ButtonText.CommonTextObj.color.SpecifiedColor.R==1,'Amber fallback is permitted only for unavailable selected color');tab:destroy()
+tab=assert(create());assert(tab:setAvailable(true)and tab:setActive(true));assert(tab.widget.ButtonText.CommonTextObj.color.SpecifiedColor.R==1,'Amber fallback is permitted only for unavailable selected color');tab:destroy()
+f=setup()
+local disabledNative=f.siblings[2];disabledNative.enabled=false;disabledNative.Button.enabled=false
+local nativeDisabledTint={SpecifiedColor={R=.31,G=.29,B=.26,A=.6},ColorUseRule=0}
+disabledNative.ButtonText.CommonTextObj.color=nativeDisabledTint;disabledNative.ButtonText.CommonTextObj.ColorAndOpacity=nativeDisabledTint
+tab=assert(create());assert(tab.widget:GetVisibility()==2,'Capturing a disabled style cannot reveal the constructor early')
+assert(tab:setAvailable(false)and tab.widget:GetVisibility()==0 and not tab.widget:GetIsEnabled()
+    and tab.widget.ButtonText.CommonTextObj.color.SpecifiedColor.R==.31 and tab.widget:GetRenderOpacity()==1,
+    'Use the native disabled text tint and cooked font instead of a second opacity reduction')
+assert(tab.widget.ButtonText.CommonTextObj.Font==font and tab.widget.SelectLine.visibility==2)
+assert(tab:setAvailable(true)and tab.widget.ButtonText.CommonTextObj.color.SpecifiedColor.R==inactive.SpecifiedColor.R)
+tab:destroy();nativeUnchanged(f,6)
+f=setup()
+for _,w in ipairs(f.siblings)do
+    w.enabled=false;w.Button.enabled=false
+    w.ButtonText.CommonTextObj.color=nativeDisabledTint;w.ButtonText.CommonTextObj.ColorAndOpacity=nativeDisabledTint
+end
+tab=assert(create());assert(tab:setAvailable(false)and tab.widget.ButtonText.CommonTextObj.color.SpecifiedColor.R==.31)
+assert(tab:setAvailable(true)and tab.widget:GetRenderOpacity()==1
+    and tab.widget.ButtonText.CommonTextObj.color.SpecifiedColor.R==inactive.SpecifiedColor.R,
+    'Construction among disabled technician siblings retains their underlying normal style for ordinary reopening')
+assert(tab:setActive(true)and tab.widget.ButtonText.CommonTextObj.color.SpecifiedColor.R==1,
+    'A disabled selected sibling tint cannot become the ordinary active color')
+tab:destroy();nativeUnchanged(f,6)
 for _,missing in ipairs({'Button','ButtonText','CommonTextObj','SelectLine','Notify'})do
     f=setup();f.missingClone=missing
     local value,message=create();assert(not value and message:find('missing bound native children',1,true)and creates==1)
     assert(f.clone.removed==1);nativeUnchanged(f,6)
     create();assert(creates==1,'Failed lifecycle must not repeat Create')
 end
-for _,failure in ipairs({'failText','failColor','failParent','failSlot','factoryThrows'})do
+for _,failure in ipairs({'failText','failColor','failEnabled','failParent','failSlot','factoryThrows'})do
     f=setup();f[failure]=true
     local value,message=create();assert(not value and type(message)=='string'and #logs==1)
     if f.clone then assert(f.clone.removed==1,'Failed clone must be detached once')end
@@ -198,7 +252,7 @@ for _,mode in ipairs({'directTint','styleTint','nativeStyleOnly'})do
         if mode=='nativeStyleOnly'then w.ButtonText.TextSettings=nil end
     end
     tab=assert(create());assert(tab.widget.parent==f.container,'Unavailable getter must not hide the native tab')
-    assert(tab:setActive(true)and tab:isSelected());assert(tab:setActive(false))
+    assert(tab:setAvailable(true)and tab:setActive(true)and tab:isSelected());assert(tab:setActive(false))
     if mode~='nativeStyleOnly'then
         assert(tab.widget.ButtonText.CommonTextObj.color.SpecifiedColor.R==inactive.SpecifiedColor.R,'Copy the reflected inactive style')
     end
@@ -235,6 +289,7 @@ local staleAccesses=0
 abandonedTab.IsValid=function()staleAccesses=staleAccesses+1;error('Recycled tab must not be accessed')end
 abandonedTab.RemoveFromParent=function()staleAccesses=staleAccesses+1;error('Recycled tab must not be detached')end
 tab:abandon();tab:abandon();tab:destroy()
+assert(not tab:setAvailable(true),'An abandoned tab cannot reacquire native availability')
 assert(staleAccesses==0 and #f.container.children==7,'Abandon must never call native cleanup on a recycled owner')
 local nativeSiblings={};for i=1,6 do nativeSiblings[i]=f.siblings[i]end
 f.container=obj('ReplacementTabs');f.container.children=nativeSiblings;f.siblings=nativeSiblings
@@ -244,4 +299,4 @@ fresh:destroy()
 
 f=setup();f.factoryThrows=true;assert(not create())
 f.factoryThrows=false;f.module.forget(f.view);assert(create(),'Old failed-construction marker must be releasable without engine calls')
-print('PASS native PDA tab cooked Create lifecycle, exact style/layout copy, bounded discovery, owned cleanup, no-call abandonment and allocation circuit breaker')
+print('PASS native PDA tab inert-before-parent insertion, visible disabled technician style, explicit owned availability, native styling and no-call abandonment')

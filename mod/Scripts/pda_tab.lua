@@ -127,7 +127,7 @@ function M.new(view,controller,log)
         assert(valid(container),'Native PDA navigation SlotContainer unavailable')
         local siblings=children(container)
         assert(#siblings<64,'Native PDA navigation has no bounded insertion capacity')
-        local template,source,class,inactive,active,selectedSource
+        local template,source,class,inactive,inactiveFallback,active,selectedSource,disabledTint,disabledOpacity
         for _,sibling in ipairs(siblings)do
             local p=parts(sibling)
             local cls=p and call(sibling,'GetClass')
@@ -135,8 +135,20 @@ function M.new(view,controller,log)
             if p and valid(cls)and call(cls,'IsAnyClass')==true and visibility~=1 and visibility~=2 then
                 if not template and valid(read(sibling,'Slot'))then template,source,class=sibling,p,cls end
                 local tint=textColor(p.text,p.label)
-                if selected(p.line)then active=active or tint;selectedSource=selectedSource or p
-                else inactive=inactive or tint end
+                local disabled=call(sibling,'GetIsEnabled')==false or call(p.button,'GetIsEnabled')==false
+                    or read(sibling,'bShouldEnableClick')==false
+                if disabled then
+                    disabledTint=disabledTint or tint
+                    local opacity=call(sibling,'GetRenderOpacity')
+                    if type(opacity)=='number'and opacity>.01 and opacity<1 then disabledOpacity=disabledOpacity or opacity end
+                end
+                if selected(p.line)then
+                    if not disabled then active=active or tint end
+                    selectedSource=selectedSource or p
+                else
+                    if not disabled then inactive=inactive or tint end
+                    inactiveFallback=inactiveFallback or textColor(nil,p.label)or tint
+                end
             end
         end
         assert(template,'Complete native PDA tab template/class unavailable')
@@ -157,6 +169,19 @@ function M.new(view,controller,log)
         end
         local clone=parts(widget)
         assert(clone,'Created PDA tab missing bound native children')
+        local function availability(value,show)
+            assert(valid(widget)and valid(clone.button),'ZoneFPV tab unavailable')
+            -- A freshly created cooked button is interactive by default.
+            -- Keep it private and inert before native parenting; the menu
+            -- grants availability only after checking the current PDA mode.
+            widget.bShouldEnableClick=value
+            widget.bShouldEnableHover=value
+            set(clone.button,'SetIsEnabled',value)
+            set(widget,'SetIsEnabled',value)
+            set(clone.button,'SetVisibility',show and 0 or 2)
+            set(widget,'SetVisibility',show and 0 or 2)
+        end
+        availability(false,false)
         widget.bEnableLocalisation=false
         widget.ButtonLocalizationSID=''
         widget.DisplayText=FText('ZoneFPV')
@@ -167,8 +192,6 @@ function M.new(view,controller,log)
         end
         -- Instance style settings differ from the cooked class defaults. Keep
         -- native hover/selection styling rather than the default pink font.
-        widget.bShouldEnableClick=true
-        widget.bShouldEnableHover=true
         set(clone.label,'SetText',widget.DisplayText)
         set(clone.notify,'SetVisibility',2)
         set(clone.line,'SetVisibility',2) -- Unselected before entering native navigation.
@@ -186,22 +209,50 @@ function M.new(view,controller,log)
         -- sibling font proxy when this binding exposes a usable setter.
         local font=read(source.text,'Font')
         if font~=nil then pcall(function()clone.text:SetFont(font)end)end
-        inactive=inactive or textColor(clone.text,clone.label)or textColor(source.text,source.label)
+        inactive=inactive or inactiveFallback or textColor(clone.text,clone.label)or textColor(source.text,source.label)
         -- The cooked class already owns its normal styling. Missing optional
         -- tint access must never prevent this native tab from being attached.
         active=active or {SpecifiedColor={R=1,G=.62,B=.18,A=1},ColorUseRule=0}
+        local normalOpacity=call(widget,'GetRenderOpacity')
+        if type(normalOpacity)~='number'or normalOpacity<=.01 or normalOpacity>1 then normalOpacity=1 end
+        disabledOpacity=disabledOpacity or (disabledTint and normalOpacity or normalOpacity*.45)
+        local function disabledStyle()
+            set(clone.line,'SetVisibility',2)
+            set(clone.notify,'SetVisibility',2)
+            local tint=disabledTint or inactive
+            if tint then set(clone.text,'SetColorAndOpacity',tint)end
+            set(widget,'SetRenderOpacity',disabledOpacity)
+        end
         local slot=container:AddChild(widget)
         assert(valid(slot),'Failed to parent ZoneFPV tab in native SlotContainer')
         for _,k in ipairs({'Padding','Size','HorizontalAlignment','VerticalAlignment'})do slotValue(slot,k,layout[k])end
-        local tab={widget=widget,button=clone.button,active=false}
-        function tab:isSelected()
-            return not self.destroyed and valid(self.widget)and selected(clone.line)or false
-        end
-        function tab:setActive(value)
+        local tab={widget=widget,button=clone.button,active=false,available=false}
+        function tab:setAvailable(value)
             if self.destroyed then return false,'ZoneFPV tab destroyed' end
             value=value==true
             local success,err=pcall(function()
+                -- Once the menu has checked the mode, keep the unavailable
+                -- entry visible like the native technician tabs. Disabled
+                -- wrapper/button state, not visibility, owns eligibility.
+                availability(value,true)
+                if value then
+                    set(widget,'SetRenderOpacity',normalOpacity)
+                    local tint=self.active and active or inactive
+                    if tint then set(clone.text,'SetColorAndOpacity',tint)end
+                else disabledStyle()end
+            end)
+            if success then self.available=value;if not value then self.active=false end end
+            return success,err
+        end
+        function tab:isSelected()
+            return not self.destroyed and self.available and valid(self.widget)and selected(clone.line)or false
+        end
+        function tab:setActive(value)
+            if self.destroyed then return false,'ZoneFPV tab destroyed' end
+            value=value==true and self.available==true
+            local success,err=pcall(function()
                 assert(valid(self.widget)and valid(clone.line)and valid(clone.text),'ZoneFPV tab invalid')
+                if not self.available then disabledStyle();return end
                 set(clone.line,'SetVisibility',value and 0 or 2)
                 if value then call(clone.line,'SetRenderOpacity',glowOpacity)end
                 local tint=value and active or inactive

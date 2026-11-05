@@ -2,6 +2,14 @@
 -- during FPV without removing timed effects or changing world anomaly actors.
 local M={}
 local here=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
+local contextIdentity=here and dofile(here..'owner_context.lua').identity
+local hookObservers,hookOwner={},nil
+local hookPaths={
+    '/Script/Stalker2.Obj:SetCurrentSleepinessPoints',
+    '/Script/Stalker2.Obj:SetCurrentPoppyFieldSleepiness',
+    '/Script/Stalker2.Obj:ForceSetRadiation',
+    '/Script/Stalker2.Obj:SetCurrentEnvironmentRadiationValue',
+}
 M.nativeGeiger=here and dofile(here..'native_geiger.lua')
 -- Explicit getter/setter pairs confirmed in the live reflected API inventory.
 -- These are scalar state values, not the full timed-effect registry.
@@ -69,6 +77,7 @@ local function pauseGeiger(state,pawn)
     -- Success=1. PlayingID=0 selects this event's instances on this actor.
     if ok and result==1 then
         state.wwiseEvent=event;state.pawn=pawn;state.wwisePaused=true
+        state.eventID=contextIdentity(event)
         print('[ZoneFPV] Player Geiger Wwise loop paused for FPV; component tick held off.\n')
     elseif not state.wwiseFailureReported then
         state.wwiseFailureReported=true
@@ -99,40 +108,63 @@ local function same(a,b)
 end
 local function stopHooks(g)
     g.active=false
-    for _,h in ipairs(g.hooks or {}) do pcall(UnregisterHook,h.path,h.pre,h.post) end
+    if hookOwner==g then hookOwner=nil end
     g.hooks={}
 end
+local function registerObserver(path)
+    if hookObservers[path]~=nil then return hookObservers[path]end
+    if type(RegisterHook)~='function'then return end
+    -- The process callback owns no pawn/context. Record the attempt before
+    -- registration, including uncertain failures; never stack another hook.
+    local observer={path=path};hookObservers[path]=observer
+    local ok,why=pcall(function()
+        local pre,post=RegisterHook(path,function(context,value)
+            local g=hookOwner
+            if not g or not g.active or not g.hookSetters[path]or not g.pawnID or not g.worldID then return end
+            local accepted=pcall(function()
+                -- Inspect the fresh callback argument only. A previous pawn,
+                -- world or address reuse can never inherit this scalar lease.
+                local owner=context:get()
+                if contextIdentity(owner)~=g.pawnID then return end
+                local worldOK,currentWorld=get(owner,'GetWorld')
+                if not worldOK or contextIdentity(currentWorld)~=g.worldID then return end
+                if hookOwner==g and g.active then value:set(0)end
+            end)
+            if not accepted then g.hookCallbackFailure=true end
+        end)
+        assert(type(pre)=='number'and type(post)=='number','player state hook IDs unavailable')
+        observer.pre,observer.post=pre,post
+    end)
+    observer.ready=ok
+    if not ok then
+        print('[ZoneFPV] Player state setter observer unavailable: '..path..' / '..tostring(why)..'\n')
+    end
+    return observer
+end
+function M.prepareHooks()
+    -- At most one inert observer per existing idle game-thread Tick. This
+    -- never reads a pawn, suppresses a value, waits for readiness or opens a
+    -- native thermal scope. startHooks finishes any remainder on explicit entry.
+    for _,path in ipairs(hookPaths)do
+        if hookObservers[path]==nil then registerObserver(path);return end
+    end
+end
 local function startHooks(g)
-    g.hooks={};g.active=true
-    if type(RegisterHook)~='function' or type(UnregisterHook)~='function' then return end
-    local ok,address=pcall(function()return g.pawn:GetAddress()end)
-    if not ok or address==nil then return end
+    g.hooks={};g.hookSetters={};g.active=true;hookOwner=g
+    if not g.pawnID or not g.worldID then return end
     local hookStates={}
     for _,state in ipairs(g.states)do hookStates[#hookStates+1]=state end
     if g.radiation~=nil then hookStates[#hookStates+1]={setter='ForceSetRadiation',wanted=0} end
     if g.environment~=nil then hookStates[#hookStates+1]={setter='SetCurrentEnvironmentRadiationValue',wanted=0} end
     for _,state in ipairs(hookStates) do
         if state.wanted==0 then
-            local path='/Script/Stalker2.Obj:'..state.setter
+            local path='/Script/Stalker2.Obj:'..state.setter;g.hookSetters[path]=true
             -- Captured signature: one FloatProperty argument. A native pre-hook
             -- prevents a reflected setter from briefly enabling eyelid effects
             -- between updates. Native C++ paths can bypass this UFunction thunk;
             -- suppress() independently corrects their scalar values each frame.
-            local got,err=pcall(function()
-                local pre,post=RegisterHook(path,function(context,value)
-                    if not g.active then return end
-                    local accepted=pcall(function()
-                        local owner=context:get()
-                        if valid(owner) and owner:GetAddress()==address then value:set(0) end
-                    end)
-                    if not accepted then g.hookCallbackFailure=true end
-                end)
-                assert(type(pre)=='number' and type(post)=='number','player state hook IDs unavailable')
-                g.hooks[#g.hooks+1]={path=path,pre=pre,post=post}
-            end)
-            if not got then
-                print('[ZoneFPV] Player state setter observer unavailable: '..state.setter..' / '..tostring(err)..'\n')
-            end
+            local observer=registerObserver(path)
+            if observer and observer.ready then g.hooks[#g.hooks+1]=observer end
         end
     end
 end
@@ -156,7 +188,9 @@ function M.update(s)
     local g=s.playerGuard
     if g and not same(g.pawn,p) then M.restore(s);g=nil end
     if not g then
-        g={pawn=p,audio={},geiger={},states={}};s.playerGuard=g
+        g={pawn=p,audio={},geiger={},states={},
+            pawnID=s.ownerContext and s.ownerContext.pawnID or contextIdentity(p),
+            worldID=s.ownerContext and s.ownerContext.worldID or contextIdentity(s.world)};s.playerGuard=g
         for _,pair in ipairs(states) do
             local ok,value=get(p,pair[1])
             if ok and type(value)=='number' and value==value and math.abs(value)<math.huge then
@@ -183,7 +217,10 @@ function M.update(s)
         local id=audioId
         if g.audio[id]==nil then
             local volume=field(audio,'VolumeMultiplier')
-            if type(volume)=='number' then g.audio[id]={object=audio,volume=volume} end
+            if type(volume)=='number' then
+                local _,owner=get(audio,'GetOwner')
+                g.audio[id]={object=audio,volume=volume,identity=contextIdentity(audio),ownerID=contextIdentity(owner)}
+            end
         end
         if g.audio[id]~=nil and field(audio,'VolumeMultiplier')~=0 then set(audio,'SetVolumeMultiplier',0) end
     end
@@ -193,7 +230,8 @@ function M.update(s)
     if counterId then
         local id=counterId
         if not g.geiger[id] then
-            local state={object=counter};g.geiger[id]=state
+            local _,owner=get(counter,'GetOwner')
+            local state={object=counter,identity=contextIdentity(counter),ownerID=contextIdentity(owner)};g.geiger[id]=state
             local ok,value=get(counter,'GetRadiationPercent');if ok then state.percent=value end
             ok,value=get(counter,'IsComponentTickEnabled');if ok then state.tick=value end
         end
@@ -225,5 +263,74 @@ function M.restore(s)
     for _,state in pairs(g.audio) do restoreAudio(state) end
     for _,state in pairs(g.geiger) do restoreGeiger(state) end
     s.playerGuard=nil
+end
+function M.abandon(s)
+    local g=s and s.playerGuard;if not g then return end
+    -- Deactivate callbacks and native value gates without inspecting a saved
+    -- UObject. The disarm export only clears its atomic/locked scalar target.
+    stopHooks(g)
+    local lease={pawnID=g.pawnID,worldID=g.worldID,radiation=g.radiation,
+        environment=g.environment,footsteps=g.footsteps,states={},audio={},geiger={}}
+    for _,state in ipairs(g.states)do
+        lease.states[#lease.states+1]={setter=state.setter,value=state.value}
+    end
+    for _,state in pairs(g.audio)do
+        if state.identity and state.ownerID==g.pawnID then
+            lease.audio[#lease.audio+1]={identity=state.identity,ownerID=state.ownerID,volume=state.volume}
+        end
+    end
+    for _,state in pairs(g.geiger)do
+        if state.native then pcall(state.native.disarm,state.native)end
+        if state.identity and state.ownerID==g.pawnID then
+            lease.geiger[#lease.geiger+1]={identity=state.identity,ownerID=state.ownerID,
+                percent=state.percent,tick=state.tick,wwisePaused=state.wwisePaused,eventID=state.eventID}
+        end
+    end
+    g.pawn=nil;g.audio={};g.geiger={};g.states={};s.playerGuard=nil
+    if lease.pawnID and lease.worldID then return lease end
+end
+function M.restoreFresh(lease,current)
+    if not lease or lease.consumed or not current then return false end
+    if lease.pawnID~=current.pawnID or lease.worldID~=current.worldID then
+        lease.consumed=true;return false
+    end
+    local pawn=current.pawn
+    if contextIdentity(pawn)~=lease.pawnID or contextIdentity(current.world)~=lease.worldID then return false end
+    if lease.radiation~=nil then set(pawn,'ForceSetRadiation',lease.radiation)end
+    if lease.environment~=nil then set(pawn,'SetCurrentEnvironmentRadiationValue',lease.environment)end
+    if lease.footsteps~=nil then set(pawn,'SetFootstepsEnabled',lease.footsteps)end
+    for _,state in ipairs(lease.states)do set(pawn,state.setter,state.value)end
+    -- Recover only fresh components still held in this exact pawn's native
+    -- fields. Reused addresses or equipment transferred to another owner do
+    -- not inherit restoration authority from the abandoned component handle.
+    local function currentComponent(fieldName,row)
+        local object=field(pawn,fieldName)
+        if contextIdentity(object)~=row.identity then return end
+        local _,owner=get(object,'GetOwner')
+        if row.ownerID==lease.pawnID and contextIdentity(owner)==lease.pawnID then return object end
+    end
+    for _,row in ipairs(lease.audio)do
+        local object=currentComponent('AudioGeiger',row)
+        if object then set(object,'SetVolumeMultiplier',row.volume)end
+    end
+    for _,row in ipairs(lease.geiger)do
+        local object=currentComponent('GeigerCounterComponent',row)
+        if object then
+            if row.percent~=nil then set(object,'SetRadiationPercent',row.percent)end
+            if row.tick~=nil then set(object,'SetComponentTickEnabled',row.tick)end
+            if row.wwisePaused and row.eventID then
+                local event=field(object,'SFXStartEvent')
+                if not valid(event)and type(StaticFindObject)=='function'then
+                    local ok,value=pcall(StaticFindObject,'/Game/_STALKER2/Audio/WwiseAudio/Events/Radiation/SFX_GeigerCounter_Play.SFX_GeigerCounter_Play')
+                    if ok then event=value end
+                end
+                if contextIdentity(event)==row.eventID then
+                    pcall(function()event:ExecuteAction(2,pawn,0,0,4)end)
+                end
+            end
+        end
+    end
+    lease.consumed=true
+    return true
 end
 return M

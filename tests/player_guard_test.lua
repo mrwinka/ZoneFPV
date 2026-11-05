@@ -78,16 +78,28 @@ print('PASS preflight radiation, replaced audio, tick and footsteps restore inde
 -- A reflected setter is guarded before execution; callbacks never inspect an
 -- expired pawn after exit, including when UE4SS unregistration fails.
 local oldRegister,oldUnregister=RegisterHook,UnregisterHook
-local callbacks,removed={},0
+local callbacks,removed,registrations={},0,0
 RegisterHook=function(path,fn)
  assert(path=='/Script/Stalker2.Obj:SetCurrentSleepinessPoints' or path=='/Script/Stalker2.Obj:SetCurrentPoppyFieldSleepiness'
   or path=='/Script/Stalker2.Obj:ForceSetRadiation' or path=='/Script/Stalker2.Obj:SetCurrentEnvironmentRadiationValue')
- callbacks[path]=fn;return 10,11
+ registrations=registrations+1;callbacks[path]=fn;return 10,11
 end
 UnregisterHook=function()removed=removed+1 end
 function p:IsValid()return true end
 function p:GetAddress()return 123 end
-s.pawn=p;p.sleep=77;p.poppy=321
+local hookClass={IsValid=function()return true end,GetAddress=function()return 10000 end}
+local hookWorld={IsValid=function()return true end,GetAddress=function()return 20000 end,
+ GetFName=function()return 'guard-world-1'end,GetClass=function()return hookClass end}
+function p:GetFName()return self.hookName or'guard-pawn-1'end
+function p:GetClass()return hookClass end
+function p:GetWorld()return self.hookWorld or hookWorld end
+function c:GetFName()return 'guard-geiger-1'end
+function c:GetClass()return hookClass end
+function c:GetOwner()return p end
+s.pawn=p;s.world=hookWorld;p.sleep=77;p.poppy=321
+guard.prepareHooks();assert(registrations==1,'idle prewarm registers at most one inert callback')
+for _=1,10 do guard.prepareHooks()end
+assert(registrations==4,'four static observers register once without any active pawn')
 guard.update(s)
 local param={value=999,get=function(self)return self.value end,set=function(self,v)self.value=v end}
 local callback=callbacks['/Script/Stalker2.Obj:SetCurrentPoppyFieldSleepiness']
@@ -97,10 +109,43 @@ param.value=99;callbacks['/Script/Stalker2.Obj:ForceSetRadiation']({get=function
 local foreign={IsValid=function()return true end,GetAddress=function()return 456 end}
 param.value=888;callback({get=function()return foreign end},param);assert(param.value==888)
 guard.restore(s)
-assert(removed==4 and p.sleep==77 and p.poppy==321)
+assert(removed==0 and p.sleep==77 and p.poppy==321,'exit gates callbacks without tearing down/rebuilding native hooks')
 callback({get=function()error('expired context must not be read')end},param)
+for _=1,3 do
+ guard.update(s);assert(registrations==4 and #s.playerGuard.hooks==4,'repeat entry reuses exact process observers')
+ param.value=99;callback({get=function()return p end},param);assert(param.value==0)
+ guard.restore(s)
+end
+guard.update(s)
+local nameBefore=p.hookName;p.hookName='recycled-same-address'
+param.value=91;callback({get=function()return p end},param);assert(param.value==91,'same address with changed full identity receives no suppression')
+p.hookName=nameBefore
+local foreignWorld={IsValid=function()return true end,GetAddress=function()return 30000 end,
+ GetFName=function()return 'guard-world-2'end,GetClass=function()return hookClass end}
+p.hookWorld=foreignWorld;param.value=92
+callback({get=function()return p end},param);assert(param.value==92,'same pawn in a replaced world receives no suppression')
+p.hookWorld=nil
+local hookLease=guard.abandon(s)
+callback({get=function()error('abandoned context must not be read')end},param)
+assert(guard.restoreFresh(hookLease,{pawn=p,world=hookWorld,pawnID=hookLease.pawnID,worldID=hookLease.worldID}))
+assert(registrations==4 and removed==0)
 RegisterHook,UnregisterHook=oldRegister,oldUnregister
-print('PASS native sleep setter suppression filters player and deactivates before restoration')
+print('PASS four process observers prewarm inertly, reuse across three flights, reject reused identities/worlds and deactivate before restoration/abandonment')
+do
+ local savedRegister,savedUnregister=RegisterHook,UnregisterHook
+ local attempted,uncertainCallbacks=0,{}
+ RegisterHook=function(path,fn)
+  attempted=attempted+1;uncertainCallbacks[path]=fn
+  error('uncertain registration after callback publication')
+ end
+ UnregisterHook=function()error('inert process observers must not unregister through unknown IDs')end
+ local isolated=dofile('mod/Scripts/player_guard.lua');isolated.nativeGeiger=nil
+ for _=1,20 do isolated.prepareHooks()end
+ assert(attempted==4,'unknown registration may never stack a retry')
+ for _,fn in pairs(uncertainCallbacks)do fn({get=function()error('prewarmed callback has no active pawn')end},param)end
+ RegisterHook,UnregisterHook=savedRegister,savedUnregister
+end
+print('PASS uncertain process observer registration is attempted once and inactive callbacks read no context')
 s.combat={reactionReady=true};p.bleed=3
 guard.update(s);assert(p.bleed==0,'pre-existing bleeding cannot drain the protected receiving proxy')
 p.bleed=8;guard.suppress(s);assert(p.bleed==0)
@@ -149,3 +194,106 @@ assert(not s.playerGuard.geiger[3].nativeReady and s.playerGuard.geiger[3].wwise
 guard.restore(s);assert(actions[4]==2 and c.tick)
 c.SFXStartEvent=nil;guard.nativeGeiger=nil
 print('PASS late native Geiger failure is reported and falls back to the owned Wwise event')
+
+local identity=dofile('mod/Scripts/owner_context.lua').identity
+local function epochFixture(native)
+    local class={IsValid=function()return true end,GetAddress=function()return 900 end}
+    local function object(id,name)
+        local o={address=id,name=name}
+        function o:IsValid()return true end
+        function o:HasAnyFlags()return false end
+        function o:GetAddress()return self.address end
+        function o:GetFName()return self.name end
+        function o:GetClass()return class end
+        function o:GetOwner()return self.owner end
+        return o
+    end
+    local values={radiation=17,environment=4,footsteps=true,sleep=63,poppy=412,volume=.65,percent=.35,tick=true,writes=0,resumes=0}
+    local world=object(910,'World_1')
+    local function body()
+        local pawn=object(920,'Player_1')
+        function pawn:GetWorld()return world end
+        local setters={ForceSetRadiation='radiation',SetCurrentEnvironmentRadiationValue='environment',
+            SetFootstepsEnabled='footsteps',SetCurrentSleepinessPoints='sleep',SetCurrentPoppyFieldSleepiness='poppy'}
+        local getters={GetRadiation='radiation',GetCurrentEnvironmentRadiationValue='environment',
+            AreFootstepsEnabled='footsteps',GetCurrentSleepinessPoints='sleep',GetCurrentPoppyFieldSleepiness='poppy'}
+        for name,key in pairs(getters)do pawn[name]=function()return values[key]end end
+        for name,key in pairs(setters)do pawn[name]=function(_,v)values[key]=v;values.writes=values.writes+1 end end
+        return pawn
+    end
+    local oldPawn,freshPawn=body(),body()
+    local function components(pawn)
+        local audio=object(930,'Audio_1');audio.owner=pawn
+        setmetatable(audio,{__index=function(_,key)if key=='VolumeMultiplier'then return values.volume end end})
+        function audio:SetVolumeMultiplier(v)values.volume=v;values.writes=values.writes+1 end
+        local counter=object(940,'Geiger_1');counter.owner=pawn
+        function counter:GetRadiationPercent()return values.percent end
+        function counter:SetRadiationPercent(v)values.percent=v;values.writes=values.writes+1 end
+        function counter:IsComponentTickEnabled()return values.tick end
+        function counter:SetComponentTickEnabled(v)values.tick=v;values.writes=values.writes+1 end
+        local event=object(950,'GeigerEvent')
+        function event:ExecuteAction(action,actor)
+            assert(identity(actor)==identity(freshPawn))
+            if action==2 then values.resumes=values.resumes+1 end
+            return 1
+        end
+        counter.SFXStartEvent=event;pawn.AudioGeiger=audio;pawn.GeigerCounterComponent=counter
+        return audio,counter,event
+    end
+    local oldAudio,oldCounter,oldEvent=components(oldPawn)
+    local freshAudio,freshCounter,freshEvent=components(freshPawn)
+    local stops=0
+    guard.nativeGeiger=native and {new=function()
+        return {arm=function()return true end,tick=function()return true end,disarm=function()stops=stops+1 end}
+    end}or nil
+    local current={pawn=freshPawn,world=world,pawnID=identity(freshPawn),worldID=identity(world)}
+    local session={pawn=oldPawn,world=world,ownerContext=current}
+    guard.update(session)
+    local oldReads=0
+    local function poisonOld()
+        for _,o in ipairs({oldPawn,oldAudio,oldCounter,oldEvent})do
+            for key,value in pairs(o)do if type(value)=='function'then
+                o[key]=function()oldReads=oldReads+1;error('retired UObject accessed')end
+            end end
+            setmetatable(o,{__index=function()oldReads=oldReads+1;error('retired UObject property accessed')end})
+        end
+    end
+    return {session=session,current=current,values=values,poison=poisonOld,freshAudio=freshAudio,freshCounter=freshCounter,
+        freshEvent=freshEvent,reads=function()return oldReads end,stops=function()return stops end,object=object}
+end
+local function scalarLease(value)
+    if type(value)=='table'then for key,row in pairs(value)do assert(type(key)=='string'or type(key)=='number');scalarLease(row)end
+    else assert(type(value)=='number'or type(value)=='boolean'or type(value)=='string','recovery lease must not hold UObject wrappers/functions')end
+end
+local fixture=epochFixture(true)
+fixture.poison()
+local lease=guard.abandon(fixture.session)
+scalarLease(lease)
+assert(lease and not fixture.session.playerGuard and fixture.reads()==0 and fixture.stops()==1,
+    'epoch abandonment disarms native scalar gate without querying retired objects')
+assert(guard.restoreFresh(lease,fixture.current))
+local values=fixture.values
+assert(values.radiation==17 and values.environment==4 and values.footsteps and values.sleep==63 and values.poppy==412
+    and values.volume==.65 and values.percent==.35 and values.tick and fixture.reads()==0)
+local restoredWrites=values.writes
+assert(not guard.restoreFresh(lease,fixture.current)and values.writes==restoredWrites,'fresh recovery consumes its lease once')
+guard.abandon(fixture.session)
+print('PASS epoch guard abandonment uses no retired UObjects; fresh same-body scalars, audio and Geiger restore once')
+
+fixture=epochFixture(false);lease=guard.abandon(fixture.session)
+fixture.freshAudio.name='Audio_Reused';fixture.freshCounter.owner=fixture.object(999,'ForeignPawn')
+assert(guard.restoreFresh(lease,fixture.current))
+assert(fixture.values.volume==0 and not fixture.values.tick and fixture.values.resumes==0,
+    'reused and transferred native components must not receive the former guard restoration')
+print('PASS fresh guard recovery rejects recycled component identities and transferred Geiger ownership')
+
+fixture=epochFixture(false);fixture.poison();lease=guard.abandon(fixture.session)
+assert(guard.restoreFresh(lease,fixture.current)and fixture.values.resumes==1 and fixture.reads()==0)
+assert(not guard.restoreFresh(lease,fixture.current)and fixture.values.resumes==1,'owned Wwise Pause receives only one matching Resume')
+print('PASS parked Wwise event resumes only its fresh exact component/event/player association once')
+
+fixture=epochFixture(true);fixture.poison();lease=guard.abandon(fixture.session)
+local foreign=setmetatable({pawnID='different pawn',worldID=fixture.current.worldID},{__index=function()error('foreign context must not be inspected')end})
+assert(not guard.restoreFresh(lease,foreign)and fixture.reads()==0 and fixture.values.radiation==0)
+guard.nativeGeiger=nil
+print('PASS foreign-body guard recovery drops scalar lease without native calls')

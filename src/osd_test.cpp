@@ -14,6 +14,21 @@
 namespace fs=std::filesystem;
 #include "language.h"
 #include "osd.h"
+bool textRasterMatches(const DWORD* pixels,int width,int height,RECT box,COLORREF expected){
+    if(IsRectEmpty(&box)||box.left<0||box.top<0||box.right>width||box.bottom>height)return false;
+    std::array<unsigned long long,3> channels{};size_t coverage=0;unsigned brightest=0;
+    for(int y=box.top;y<box.bottom;++y)for(int x=box.left;x<box.right;++x){
+        const auto pixel=pixels[y*width+x];const unsigned red=(pixel>>16)&255,green=(pixel>>8)&255,blue=pixel&255;
+        if(std::max({red,green,blue})<=8)continue; // background / dark outline
+        ++coverage;channels[0]+=red;channels[1]+=green;channels[2]+=blue;brightest=std::max(brightest,std::max({red,green,blue}));
+    }
+    if(coverage<32||brightest<128)return false;
+    const auto maximum=static_cast<double>(*std::max_element(channels.begin(),channels.end()));
+    const double rgb[]={static_cast<double>(GetRValue(expected)),static_cast<double>(GetGValue(expected)),static_cast<double>(GetBValue(expected))};
+    const auto expectedMaximum=std::max({rgb[0],rgb[1],rgb[2]});if(expectedMaximum==0)return false;
+    for(size_t channel=0;channel<3;++channel)if(std::abs(channels[channel]/maximum-rgb[channel]/expectedMaximum)>=.03)return false;
+    return true;
+}
 void checkCrosshairs(){
     auto dc=CreateCompatibleDC(nullptr);BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
     constexpr int width=320,height=180;info.bmiHeader.biWidth=width;info.bmiHeader.biHeight=-height;
@@ -176,11 +191,25 @@ void checkBatteryTelemetry(){
     osd::draw(dc,area,false);assert(IsRectEmpty(&osd::bounds[14]));
     osd::data.batteryEnabled=true;osd::data.batteryPercent=85;osd::data.batteryVoltage=23.4;
     osd::draw(dc,area,false);assert(!IsRectEmpty(&osd::bounds[14])&&osd::bounds[14].left>=0&&osd::bounds[14].right<=1600);
-    for(const auto critical:{false,true}){osd::data.batteryWarning=true;osd::data.batteryCritical=critical;
+    // GDI text on a 32-bit DIB may set the reserved alpha byte and round RGB
+    // coverage (this host produces FFFEDB3B for requested RGB255/220/60).
+    // Check the complete visible glyph raster: substantial bright coverage and
+    // the expected aggregate hue, rather than one exact packed DWORD.
+    const auto raster=[&](int colorIndex){
         std::fill(static_cast<DWORD*>(memory),static_cast<DWORD*>(memory)+1600*900,0u);osd::draw(dc,area,false);GdiFlush();
-        const auto expected=critical?0xff6e6eu:0xffdc3cu;
-        assert(std::find(static_cast<DWORD*>(memory),static_cast<DWORD*>(memory)+1600*900,expected)!=static_cast<DWORD*>(memory)+1600*900);}
-    osd::cursorMode=true;osd::draw(dc,area,false);assert(IsRectEmpty(&osd::bounds[14]));osd::cursorMode=false;
+        const auto* pixels=static_cast<DWORD*>(memory);const auto box=osd::bounds[14];assert(textRasterMatches(pixels,1600,900,box,osd::colors[colorIndex]));
+        for(const auto other:{0,2,4})if(other!=colorIndex)assert(!textRasterMatches(pixels,1600,900,box,osd::colors[other]));
+    };
+    raster(0); // A normal battery retains the selected white colour.
+    osd::data.batteryWarning=true;raster(2);assert(osd::batteryText(osd::data).find(L"BAT LOW ")==0);
+    osd::data.batteryCritical=true;raster(4);assert(osd::batteryText(osd::data).find(L"BAT LAND ")==0);
+    osd::data.batteryCritical=false;osd::data.batteryDepleted=true;raster(4);assert(osd::batteryText(osd::data).find(L"BAT LAND ")==0);
+    for(int hidden=0;hidden<3;++hidden){
+        osd::data.batteryEnabled=hidden!=0;osd::data.signalLost=hidden==1;osd::cursorMode=hidden==2;
+        std::fill(static_cast<DWORD*>(memory),static_cast<DWORD*>(memory)+1600*900,0u);osd::draw(dc,area,false);GdiFlush();
+        assert(IsRectEmpty(&osd::bounds[14])&&std::all_of(static_cast<DWORD*>(memory),static_cast<DWORD*>(memory)+1600*900,[](DWORD p){return(p&0xffffffu)==0;}));
+    }
+    osd::cursorMode=false;
     osd::items=before;osd::data={};SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
     std::cout<<"PASS v6 battery packet atomic validation, units and LOW/LAND rendering, disabled/menu hiding and safe bounds\n";
 }
@@ -418,8 +447,8 @@ int main(int argc,char* argv[]){
         std::fill(pixels,pixels+1600*900,0u);osd::draw(dc,area,false);GdiFlush();
         const auto hp=osd::bounds[11],detector=osd::bounds[12];
         assert(hp.right>hp.left&&detector.right>detector.left&&std::abs((hp.left+hp.right)/2-400)<=1&&std::abs((detector.top+detector.bottom)/2-630)<=1);
-        assert(std::any_of(pixels,pixels+1600*900,[](DWORD v){return (v&0xffffff)==0x50ff6e;}));
-        assert(std::any_of(pixels,pixels+1600*900,[](DWORD v){return (v&0xffffff)==0xffdc3c;}));
+        assert(textRasterMatches(pixels,1600,900,hp,osd::colors[1]));
+        assert(textRasterMatches(pixels,1600,900,detector,osd::colors[2]));
         osd::items[11].visible=false;osd::items[12].visible=false;std::fill(pixels,pixels+1600*900,0u);osd::draw(dc,area,false);GdiFlush();
         assert(IsRectEmpty(&osd::bounds[11])&&IsRectEmpty(&osd::bounds[12])&&std::all_of(pixels,pixels+1600*900,[](DWORD v){return v==0;}));
         osd::items[11].visible=osd::items[12].visible=true;osd::data.hpEnabled=osd::data.detectorEnabled=false;osd::draw(dc,area,false);
@@ -432,7 +461,7 @@ int main(int argc,char* argv[]){
         for(const int count:{3,0,-1}){
             osd::data.grenadeRemaining=count;std::fill(pixels,pixels+1600*900,0u);osd::draw(dc,area,false);GdiFlush();
             const auto ammo=osd::bounds[13];assert(ammo.right>ammo.left&&ammo.bottom>ammo.top&&std::abs((ammo.left+ammo.right)/2-640)<=1&&std::abs((ammo.top+ammo.bottom)/2-180)<=1);
-            assert(std::any_of(pixels,pixels+1600*900,[](DWORD v){return (v&0xffffff)==0x3ce1ff;}));
+            assert(textRasterMatches(pixels,1600,900,ammo,osd::colors[3]));
         }
         osd::items[13].visible=false;std::fill(pixels,pixels+1600*900,0u);osd::draw(dc,area,false);GdiFlush();
         assert(IsRectEmpty(&osd::bounds[13])&&std::all_of(pixels,pixels+1600*900,[](DWORD v){return v==0;}));

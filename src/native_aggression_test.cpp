@@ -75,6 +75,10 @@ void armEvidence(const Fixture& f) {
 }
 int main() {
     assert(!aggressionProfile() && "the fixture process must never call the installed game profile");
+    // coreInfo has required a qualified metadata image since the installed
+    // scanner profile split. Supply its explicit offline fixture prerequisite.
+    metadataProfile=&metadataLegacyProfile;
+    metadataImage=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     {
         Fixture f;auto r=f.row();f.process(r,false);
         assert(f.reads==1 && f.resets==0 && r.guid==23 && r.core==0x500000 && r.index==7 && r.focus==f.pawnAddress && !r.cleared);

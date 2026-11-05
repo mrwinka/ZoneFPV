@@ -161,6 +161,7 @@ int wmain(int argc,wchar_t** argv){
     weatherMenu::root=root;osd::root=root;osd::load();
     {std::ifstream f(root/L"language.txt");int lang=0;if(f>>lang&&lang>=0&&lang<=4)language::current=lang;}
     {std::ifstream prefs(root/L"audio-volume.txt");float volume=0.5f;if(prefs>>volume && std::isfinite(volume) && volume>=0 && volume<=1)droneAudio::volume=volume;}
+    {std::ifstream prefs(root/L"audio-profile.txt");droneAudio::soundProfile=droneAudio::loadSoundProfile(prefs);}
     // Wake the sole snapshot writer as soon as a menu begins opening/closing,
     // including when no controller is connected and discovery is idle.
     weatherMenu::modalChanged=CreateEventW(nullptr,FALSE,FALSE,nullptr);
@@ -168,12 +169,32 @@ int wmain(int argc,wchar_t** argv){
     std::thread menuThread([&](){
         navigationKeys::State keys;bool publicationFailed=false;
         action_bindings::RuntimeActions actionKeys;
-        actionExchange::Writer actionWriter;bool actionPublicationFailed=false;
+        actionExchange::Writer actionWriter;bool actionPublicationFailed=false,actionPumpFailureReported=false;
+        bool pendingMenuEdge=false;unsigned pendingMenuBinding=0;
+        actionExchange::NestedMessagePump actionPump([&](){
+            const auto sample=weatherMenu::sampleSettingsHardware();
+            const auto bindings=weatherMenu::getCurrentBindings();
+            const bool ownMenu=weatherMenu::focused();
+            const bool menuVisible=weatherMenu::visible(),gameFocus=gameFocused();
+            const bool menuInput=ownMenu||(menuVisible&&gameFocus);
+            auto edges=actionKeys.poll(bindings,sample,gameFocus,menuInput,weatherMenu::capturing()||pdaSettings::bridge.blocking(),GetTickCount64());
+            // Queue the UI intent; showing/creating a window must never run
+            // while the fresh-action publication reentry guard is held.
+            if(edges[0]){pendingMenuEdge=true;pendingMenuBinding=bindings[0];}
+            const bool actionsEligible=gameFocused()&&!weatherMenu::visible()&&!weatherMenu::capturing()&&!pdaSettings::bridge.blocking();
+            const bool actionsPublished=actionWriter.publish(root,actionsEligible,edges,actionKeys.held(),actionKeys.visualHeld(),actionKeys.pilotHeld());
+            if(!actionsPublished&&!actionPublicationFailed)std::cerr<<"Cannot publish action input.\n";
+            actionPublicationFailed=!actionsPublished;
+        });
+        // Build controls while hidden, before an action stream can arm a
+        // flight. First F6 must not pay synchronous cold UI construction.
+        weatherMenu::create();
+        if(!actionPump.start())std::cerr<<"Action UI timer unavailable; using outer-loop publication.\n";
         if(settings)weatherMenu::show();
         while(!menuStop){
             const auto foreground=GetForegroundWindow();
             const bool focus=gameFocused(foreground);
-            const bool published=navigationKeys::publish(root,keys,focus&&!weatherMenu::visible(),(GetAsyncKeyState('Q')&0x8000)!=0,(GetAsyncKeyState('E')&0x8000)!=0);
+            const bool published=navigationKeys::publish(root,keys,focus&&!weatherMenu::visible(),(GetAsyncKeyState('Q')&0x8000)!=0,(GetAsyncKeyState('E')&0x8000)!=0,(GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0);
             if(!published&&!publicationFailed)std::cerr<<"Cannot publish PDA keyboard state.\n";
             publicationFailed=!published;
             // Capture and runtime actions share a coherent input sample. UI
@@ -182,18 +203,16 @@ int wmain(int argc,wchar_t** argv){
             const auto sample=weatherMenu::sampleSettingsHardware();
             pdaSettings::bridge.pump(root,sample,focus,GetTickCount64());
             weatherMenu::pump(focus,&sample,focus?foreground:nullptr);
+            actionPump.invoke();
             const auto bindings=weatherMenu::getCurrentBindings();
-            const bool ownMenu=weatherMenu::focused();
-            const bool menuVisible=weatherMenu::visible(),gameFocus=gameFocused();
-            const bool menuInput=ownMenu||(menuVisible&&gameFocus);
-            auto edges=actionKeys.poll(bindings,sample,gameFocus,menuInput,weatherMenu::capturing()||pdaSettings::bridge.blocking(),GetTickCount64());
-            if(!weatherMenu::dispatchMenuState(edges[0],actionKeys.held()[0],bindings[0],menuInput,weatherMenu::currentModes().menu)&&edges[0])edges[0]=false;
-            const bool actionsEligible=gameFocused()&&!weatherMenu::visible()&&!weatherMenu::capturing()&&!pdaSettings::bridge.blocking();
-            const bool actionsPublished=actionWriter.publish(root,actionsEligible,edges,actionKeys.held());
-            if(!actionsPublished&&!actionPublicationFailed)std::cerr<<"Cannot publish action input.\n";
-            actionPublicationFailed=!actionsPublished;
+            const bool menuInput=weatherMenu::focused()||(weatherMenu::visible()&&gameFocused());
+            const bool menuEdge=pendingMenuEdge&&pendingMenuBinding==bindings[0];
+            pendingMenuEdge=false;
+            weatherMenu::dispatchMenuState(menuEdge,actionKeys.held()[0],bindings[0],menuInput,weatherMenu::currentModes().menu);
+            if(actionPump.failed()&&!actionPumpFailureReported){std::cerr<<"Action UI timer callback failed; fresh action lease will expire.\n";actionPumpFailureReported=true;}
             Sleep(osd::scanMarkers.empty()?16:8);
         }
+        actionPump.stop();
         weatherMenu::cleanup();osd::cleanup();
     });
     std::thread audioThread([&](){droneAudio::run(root,menuStop);});

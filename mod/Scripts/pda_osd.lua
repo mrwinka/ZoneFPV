@@ -1,11 +1,24 @@
 -- Pure PDA adapter for the same versioned layout used by src/osd.h.
 -- Reads/repaints never save. Edits reread the latest file, change one field and
 -- publish a verified temporary file with rollback on Windows rename failures.
-local M={version=8,itemCount=15,pollInterval=.25,maxBytes=4096}
+local M={version=9,itemCount=15,pollInterval=.25,maxBytes=4096}
 M.fonts={'Consolas','Betaflight','Cascadia Mono','Courier New','Lucida Console','Segoe UI','Arial','Bahnschrift'}
+function M.fontPreviewFile(id)
+    if type(id)=='number'and id%1==0 and id>=0 and id<#M.fonts then return 'fonts/font-previews/font-'..id..'.png'end
+end
 M.styles={'Крест','Точка','Раздельный крест','Кольцо','Кольцо с точкой','Уголки'}
-M.colorNames={'Белый','Зелёный','Жёлтый','Голубой','Красный'}
-local rgb={{255,255,255},{80,255,110},{255,220,60},{60,225,255},{255,110,110}}
+M.colorNames={'Белый','Зелёный','Жёлтый','Голубой','Красный','Оранжевый','Синий','Фиолетовый','Розовый','Бирюзовый','Лайм','Серый'}
+M.profileNames={'Свободный полёт','Разведка','Минимальный','Мой профиль'}
+M.groups={{key='flight',label='Полёт',ids={3,6,0,1,2,7,4,5,8,9}},
+    {key='power',label='Питание',ids={14}},{key='link',label='Связь',ids={10}},
+    {key='equipment',label='Оснащение',ids={11,12,13}}}
+local rgb={{255,255,255},{80,255,110},{255,220,60},{60,225,255},{255,110,110},
+    {255,155,45},{95,150,255},{180,125,255},{255,125,215},{50,220,185},{190,255,70},{185,195,205}}
+M.colorCount=#rgb
+function M.colorRGB(id)
+    local value=type(id)=='number'and id%1==0 and rgb[id+1]
+    if value then return {value[1],value[2],value[3]}end
+end
 local labels={'Скорость','Высота от старта','Расстояние до старта','Горизонт','Прицел','Время полёта',
     'Курс','Направление к старту','Газ','Вертикальная скорость','RSSI','Здоровье дрона','Детектор артефактов','Запас гранат','Батарея дрона'}
 local defaults={{.14,.80,24,0,true},{.82,.80,24,0,true},{.82,.86,24,0,true},{.50,.50,24,0,true},
@@ -30,6 +43,50 @@ local function defaultItems()
 end
 function M.defaults()
     return {version=M.version,enabled=true,crossStyle=0,fontChoice=0,downCrossStyle=4,downCrossVisible=true,items=defaultItems()}
+end
+function M.preset(id)
+    if id~=1 and id~=2 and id~=3 then return end
+    local result=M.defaults()
+    if id==2 then for _,item in ipairs(result.items)do item.visible=true end
+    elseif id==3 then
+        local keep={[0]=true,[1]=true,[4]=true,[5]=true,[10]=true,[14]=true}
+        for _,item in ipairs(result.items)do item.visible=keep[item.id]==true end
+    end
+    return result
+end
+local function folded(value)
+    if type(value)~='string'then return end
+    local ok,result=pcall(function()
+        local out={};for _,code in utf8.codes(value:sub(1,160))do
+            if code>=0x410 and code<=0x42f then code=code+0x20 elseif code==0x401 then code=0x451 end
+            out[#out+1]=utf8.char(code)
+        end;return table.concat(out):lower()
+    end)
+    return ok and result or nil
+end
+function M.matchesSearch(label,query)
+    local a,b=folded(label),folded(query)
+    return a~=nil and b~=nil and a:find(b,1,true)~=nil
+end
+-- Shared scalar geometry for the native widgets and the offline layout proof.
+function M.workbench(width,height)
+    -- Studio: the full indicator library and the single scrolling inspector
+    -- flank a separate preview. These are local PDA fractions, not desktop
+    -- coordinates; the preview's own clipped canvas still supplies hit geometry.
+    local pixels=type(height)=='number'and height==height and height>0 and height<math.huge and height or 900
+    local titleHeight=math.min(.09,48/pixels)
+    local propertyY=.125+titleHeight+.015
+    return {library={x=.015,y=.185,w=.205,h=.710},search={x=.015,y=.125,w=.205,h=.045},
+        properties={x=.760,y=propertyY,w=.225,h=.895-propertyY},propertyTitle={x=.760,y=.125,w=.225,h=titleHeight},
+        preview={x=.240,y=.125,w=.500,h=.620},profiles={x=.240,y=.765,w=.500,h=.080},
+        help={x=.240,y=.850,w=.500,h=.050},feedback={x=.240,y=.895,w=.500,h=.020}}
+end
+-- The owned mouse track and the native slider share the same integer range.
+-- Geometry supplies local pixels; positions outside the track clamp at its ends.
+function M.sizeAt(x,width)
+    if type(x)~='number'or x~=x or math.abs(x)==math.huge or type(width)~='number'
+        or width~=width or width<=1 or width==math.huge then return end
+    return math.floor(14+clamp(x/width,0,1)*58+.5)
 end
 local function decimal(token)
     if type(token)~='string'or #token>40 then return end
@@ -70,7 +127,7 @@ function M.parse(text)
     for i=1,count do
         local x,y,size,color,visible=decimal(tokens[index]),decimal(tokens[index+1]),integer(tokens[index+2]),integer(tokens[index+3]),integer(tokens[index+4])
         if not bounded(x,0,1)or not bounded(y,0,1)or not bounded(size,14,72,true)
-            or not bounded(color,0,4,true)or not bounded(visible,0,1,true)then return nil,'invalid_item'end
+            or not bounded(color,0,v>=9 and #rgb-1 or 4,true)or not bounded(visible,0,1,true)then return nil,'invalid_item'end
         local item=result.items[i];item.x,item.y,item.size,item.color,item.visible=x,y,size,color,visible==1
         index=index+5
     end
@@ -83,13 +140,13 @@ local function valid(config)
     for i=1,M.itemCount do
         local e=config.items[i]
         if type(e)~='table'or not bounded(e.x,0,1)or not bounded(e.y,0,1)or not bounded(e.size,14,72,true)
-            or not bounded(e.color,0,4,true)or type(e.visible)~='boolean'then return false end
+            or not bounded(e.color,0,#rgb-1,true)or type(e.visible)~='boolean'then return false end
     end
     return true
 end
 function M.serialize(config)
     if not valid(config)then return nil,'invalid_layout'end
-    local rows={string.format('8 %d %d %d %d %d',config.enabled and 1 or 0,config.crossStyle,config.fontChoice,
+    local rows={string.format('9 %d %d %d %d %d',config.enabled and 1 or 0,config.crossStyle,config.fontChoice,
         config.downCrossStyle,config.downCrossVisible and 1 or 0)}
     -- Seventeen significant digits retain untouched external coordinates.
     for _,e in ipairs(config.items)do rows[#rows+1]=string.format('%.17g %.17g %d %d %d',e.x,e.y,e.size,e.color,e.visible and 1 or 0)end
@@ -101,7 +158,11 @@ function M.preview(snapshot,width,height)
     snapshot=type(snapshot)=='table'and snapshot or M.defaults()
     width=bounded(width,200,8192)and width or 1600;height=bounded(height,100,8192)and height or 900
     local out,bounds={},{};local selected=snapshot.selectedItemID or 0
-    local function color(index)local c=rgb[index+1];return {R=c[1]/255,G=c[2]/255,B=c[3]/255,A=1}end
+    local function color(index)
+        local c=rgb[index+1]
+        local function channel(byte)local v=byte/255;return v<=.04045 and v/12.92 or ((v+.055)/1.055)^2.4 end
+        return {R=channel(c[1]),G=channel(c[2]),B=channel(c[3]),A=1}
+    end
     local function line(id,x,y,x2,y2,c,thickness)
         -- Clip preview geometry to its canvas, including items placed at an edge.
         local dx,dy=x2-x,y2-y;local low,high=0,1
@@ -189,6 +250,24 @@ function M.hit(snapshot,x,y,width,height)
             and x<b.x+b.width and y<b.y+b.height then return b.id end
     end
 end
+function M.dragOffsets(snapshot,id,x,y,box)
+    if not valid(snapshot)or not bounded(id,0,M.itemCount-1,true)
+        or not bounded(x,0,1)or not bounded(y,0,1)then return end
+    local item=snapshot.items[id+1];local anchorX,anchorY=item.x,item.y
+    -- Text is kept fully inside the preview by its renderer. Its visible
+    -- centre can differ from a saved anchor near an edge; carrying that hidden
+    -- offset into a drag creates a dead zone and misses the actual centre.
+    -- Symbols are clipped rather than repositioned, so keep their real origin.
+    if id~=3 and id~=4 and id~=7 then
+        if type(box)~='table'or box.id~=id or not box.visible
+            or not bounded(box.x,0,1)or not bounded(box.y,0,1)
+            or not bounded(box.width,0,1)or not bounded(box.height,0,1)
+            or box.width<=0 or box.height<=0 then return end
+        anchorX,anchorY=box.x+box.width/2,box.y+box.height/2
+        if not bounded(anchorX,0,1)or not bounded(anchorY,0,1)then return end
+    end
+    return x-anchorX,y-anchorY
+end
 function M.dragPosition(snapshot,id,x,y,offsetX,offsetY)
     if not valid(snapshot)or not bounded(id,0,M.itemCount-1,true)then return end
     offsetX,offsetY=offsetX or 0,offsetY or 0
@@ -197,6 +276,19 @@ function M.dragPosition(snapshot,id,x,y,offsetX,offsetY)
     -- Keep the grab point under the cursor instead of moving the item's anchor
     -- to it on the first movement; releasing outside the preview stays in frame.
     return {id=id,x=clamp(x-offsetX,.02,.98),y=clamp(y-offsetY,.02,.98)}
+end
+function M.dragSize(snapshot,id,x,y,startX,startY,startSize,width,height)
+    if not valid(snapshot)or not bounded(id,0,M.itemCount-1,true)then return end
+    local values={x,y,startX,startY,startSize,width,height}
+    for i=1,7 do local v=values[i]
+        if type(v)~='number'or v~=v or math.abs(v)==math.huge then return end
+    end
+    if width<=0 or height<=0 or startSize<14 or startSize>72 then return end
+    -- Keep the element anchor fixed. Project the corner movement onto its
+    -- original diagonal so text and symbols retain their aspect ratio.
+    local ratio=1+2*((x-startX)*width+(y-startY)*height)/(width*width+height*height)
+    if ratio~=ratio or math.abs(ratio)==math.huge then return end
+    return {id=id,size=clamp(math.floor(startSize*ratio+.5),14,72)}
 end
 local defaultFS={}
 function defaultFS.read(path,limit)
@@ -215,6 +307,7 @@ function M.new(root,opts)
     local fs=opts.fs or defaultFS;local clock=opts.clock or os.clock
     local path=root..'osd-layout.txt';local temp=root..'osd-layout.pda.tmp';local backup=root..'osd-layout.pda.rollback'
     local self={};local config=M.defaults();local selected,previewDown=0,false
+    local selectedProfile,profileInfo,nextProfilePoll=0,{},-math.huge
     local nextPoll=-math.huge;local status,lastError='defaults',nil;local observed,sourceVersion=nil,nil
     local everLoaded,recoveryPending=false,false
     local function report(message)if type(opts.log)=='function'then pcall(opts.log,'[OSD] '..message)end end
@@ -227,6 +320,17 @@ function M.new(root,opts)
     local function call(fn,...)
         local ok,result,err=pcall(fn,...);if not ok then return false,tostring(result)end
         return not not result,err
+    end
+    local function profilePath(id)return root..'osd-profile-'..id..'.txt'end
+    local function refreshProfiles(force)
+        local now=clock();if not bounded(now,-math.huge,math.huge)or now==math.huge or now==-math.huge then now=0 end
+        if not force and now<nextProfilePoll then return end;nextProfilePoll=now+1
+        for id=1,4 do
+            local file=profilePath(id);local text,kind=read(file)
+            local state=text and (M.parse(text)and 'saved'or 'invalid')or kind=='missing'and 'preset'or 'unavailable'
+            if state=='preset'and read(file..'.pda.rollback')then state='recovery_needed'end
+            profileInfo[id]={id=id,label=M.profileNames[id],state=state,selected=id==selectedProfile}
+        end
     end
     local function refresh(force)
         local now=clock();if not bounded(now,-math.huge,math.huge)or now==math.huge or now==-math.huge then now=0 end
@@ -243,17 +347,22 @@ function M.new(root,opts)
         else status,lastError='io_error',err or kind end
     end
     function self.snapshot()
-        refresh(false);local result=copy(config)
+        refresh(false);refreshProfiles(false);local result=copy(config)
         result.sourceVersion,result.status,result.lastError=sourceVersion,status,lastError
         result.selectedItemID,result.previewDown=selected,previewDown
         result.fonts,result.styles,result.colorNames,result.colors=copy(M.fonts),copy(M.styles),copy(M.colorNames),copy(rgb)
         for _,item in ipairs(result.items)do item.scale=item.size end
         result.selectedItem=copy(result.items[selected+1]);result.previewWidth,result.previewHeight=1600,900
+        result.profiles=copy(profileInfo);result.selectedProfile=selectedProfile
+        for _,profile in ipairs(result.profiles)do profile.selected=profile.id==selectedProfile end
+        result.exportFile='osd-layout-export.txt';result.importFile='osd-layout-import.txt'
         return result
     end
-    local function restore(before)
+    local function restore(before,destination,rollback,strict)
+        local path,backup=destination or path,rollback or backup
         local current=read(path)
         if current~=nil then
+            if strict and current~=before then return false,'conflict'end
             -- A valid concurrent external edit wins over our rollback.
             if current~=before and M.parse(current)then return false,'conflict'end
             local removed=call(fs.remove,path);if not removed then return false,'rollback_failed'end
@@ -264,12 +373,15 @@ function M.new(root,opts)
         end
         return true
     end
-    local function publish(text,before)
+    local function publish(text,before,destination)
+        local path,temp,backup=destination or path,destination and destination..'.pda.tmp'or temp,
+            destination and destination..'.pda.rollback'or backup
         local wrote=call(fs.write,temp,text)
         if not wrote or read(temp)~=text then call(fs.remove,temp);return false,'write_failed'end
         local latest,kind=read(path)
         if latest~=before or latest==nil and kind~='missing'then call(fs.remove,temp);return false,'conflict'end
-        local oldBackup=read(backup)
+        local oldBackup,backupKind=read(backup)
+        if destination and (oldBackup~=nil or backupKind~='missing')then call(fs.remove,temp);return false,'profile_recovery_needed'end
         if oldBackup~=nil and not call(fs.remove,backup)then call(fs.remove,temp);return false,'backup_failed'end
         if before~=nil then
             if not call(fs.rename,path,backup)then call(fs.remove,temp);return false,'backup_failed'end
@@ -278,18 +390,18 @@ function M.new(root,opts)
             end
         end
         if not call(fs.rename,temp,path)then
-            local rolled,reason=restore(before);call(fs.remove,temp)
+            local rolled,reason=restore(before,path,backup,destination~=nil);call(fs.remove,temp)
             return false,rolled and 'commit_failed'or reason
         end
         local committed=read(path)
         if committed~=text or not M.parse(committed)then
-            local rolled,reason=restore(before);return false,rolled and 'verify_failed'or reason
+            local rolled,reason=restore(before,path,backup,destination~=nil);return false,rolled and 'verify_failed'or reason
         end
         if before~=nil then call(fs.remove,backup)end
         return true
     end
     local global={enabled='bool',fontChoice=7,crossStyle=5,downCrossStyle=5,downCrossVisible='bool'}
-    local itemFields={x={0,1},y={0,1},size={14,72,true},color={0,4,true},visible='bool'}
+    local itemFields={x={0,1},y={0,1},size={14,72,true},color={0,#rgb-1,true},visible='bool'}
     function self.execute(action,args,colonArgs)
         if action==self then action,args=args,colonArgs end
         if type(action)~='string'or type(args)~='table'then return false,'invalid_action'end
@@ -302,7 +414,7 @@ function M.new(root,opts)
         end
         refresh(true)
         if status=='io_error'then return false,'read_failed'end
-        if status=='invalid'and action~='resetLayout'then return false,'invalid_file'end
+        if status=='invalid'and action~='resetLayout'and action~='profileLoad'and action~='importLayout'then return false,'invalid_file'end
         if status=='recovery_needed'then
             local prior=read(backup)
             if not prior or not call(fs.rename,backup,path)or read(path)~=prior then return false,'rollback_failed'end
@@ -310,7 +422,35 @@ function M.new(root,opts)
         end
         local next=copy(config)
         local spec=global[action]
-        if spec then
+        local profileToSelect
+        if action=='profileSave'or action=='exportLayout'then
+            local id=args.id==nil and (selectedProfile>0 and selectedProfile or 4)or args.id
+            if action=='profileSave'and not bounded(id,1,4,true)then return false,'invalid_profile'end
+            local target=action=='profileSave'and profilePath(id)or root..'osd-layout-export.txt'
+            local before,kind=read(target)
+            if before and not M.parse(before)then return false,'invalid_profile'end
+            if not before and kind~='missing'then return false,'read_failed'end
+            local pending,pendingKind=read(target..'.pda.rollback')
+            if pending~=nil or pendingKind~='missing'then return false,'profile_recovery_needed'end
+            local saved,reason=publish(assert(M.serialize(next)),before,target)
+            if not saved then return false,reason end
+            if action=='profileSave'then selectedProfile=id;refreshProfiles(true)end
+            return true,action=='profileSave'and 'profile_saved'or 'exported'
+        elseif action=='profileLoad'then
+            if not bounded(args.id,1,4,true)then return false,'invalid_profile'end
+            local target=profilePath(args.id);local text,kind=read(target)
+            if text then next=M.parse(text);if not next then return false,'invalid_profile'end
+            elseif kind~='missing'then return false,'read_failed'
+            else
+                local pending,pendingKind=read(target..'.pda.rollback')
+                if pending~=nil or pendingKind~='missing'then return false,'profile_recovery_needed'end
+                next=M.preset(args.id);if not next then return false,'profile_missing'end
+            end
+            profileToSelect=args.id
+        elseif action=='importLayout'then
+            local text=read(root..'osd-layout-import.txt')
+            next=text and M.parse(text);if not next then return false,'invalid_import'end
+        elseif spec then
             local value=spec=='bool'and bool(args.value)or args.value
             if spec=='bool'then value=bool(args.value);if value==nil then return false,'invalid_value'end
             elseif not bounded(value,0,spec,true)then return false,'invalid_value'end
@@ -334,14 +474,18 @@ function M.new(root,opts)
         else return false,'invalid_action'end
         local text=M.serialize(next)
         if not text then return false,'invalid_layout'end
-        if text==M.serialize(config)and status~='invalid'then return true,'unchanged'end
+        if text==M.serialize(config)and status~='invalid'then
+            if profileToSelect then selectedProfile=profileToSelect end
+            return true,'unchanged'
+        end
         local ok,reason=publish(text,observed)
         if not ok then recoveryPending=reason=='rollback_failed';refresh(true);lastError=reason;report('save failed: '..reason);return false,reason end
         config=next;config.sourceVersion=M.version;sourceVersion,status,lastError,observed=M.version,'loaded',nil,text
         everLoaded,recoveryPending=true,false
-        return true,'saved'
+        if profileToSelect then selectedProfile=profileToSelect end
+        return true,action=='importLayout'and 'imported'or 'saved'
     end
-    refresh(true);return self
+    refresh(true);refreshProfiles(true);return self
 end
 function M.itemList(snapshot,translate)
     local s=valid(snapshot)and snapshot or M.defaults();local tr=translate or function(v)return v end
@@ -378,7 +522,7 @@ function M.rows(snapshot,translate)
         r.number,r.min,r.max,r.step=value,minimum,maximum,step;r.set=send;r.format=function(v)return format(rounded(v))end
     end
     toggle('Показывать OSD',s.enabled,'enabled',nil,'Включает все показатели на экране дрона.')
-    choice('Шрифт OSD',s.fontChoice,M.fonts,'fontChoice',nil,'Общий шрифт всех текстовых показателей.')
+    choice('Шрифт OSD',s.fontChoice,M.fonts,'fontChoice',nil,'Шрифт всех показателей в полёте. В рабочем поле начертание показано условно.')
     row('Элемент OSD',tr(item.label),'status',function()end,
         'Выберите показатель для настройки.')
     toggle('Показывать элемент',item.visible,'item',{id=selected,field='visible'},'Видимость выбранного показателя. Нижний прицел настраивается отдельно.')

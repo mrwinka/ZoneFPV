@@ -12,6 +12,10 @@ test('experimental actions have fixed numeric allowlists',function()
     assert(not env.parse('99 experiments 5 1 1 1 1 1 1 1 1'))
     assert(select(2,env.parse('101 impact 0.25'))=='FPVImpact 0.25')
     assert(not env.parse('101 impact 5.1'))
+    for _,value in ipairs({'0.000000','1.250000','5.000000'})do
+        assert(select(2,env.parse('101 FPVAnomalyDamageMultiplier '..value))=='FPVAnomalyDamageMultiplier '..value)
+    end
+    for _,value in ipairs({'-1','5.01','nan','1e0','1 quit'})do assert(not env.parse('101 FPVAnomalyDamageMultiplier '..value))end
     assert(select(2,env.parse('102 signal 1 100 0.750000'))=='FPVSignal 1 100 0.750000')
     assert(select(2,env.parse('102 signal 0 100 0'))=='FPVSignal 0 100 0')
     assert(not env.parse('102 signal 1 100 5.01'))
@@ -50,7 +54,7 @@ test('calibration reload command is allowlisted',function()
 end)
 
 test('helper preference notifications only reload current committed files',function()
-    for kind,command in pairs({bindingsreload='FPVBindingsReload',actionmodesreload='FPVActionModesReload'})do
+    for kind,command in pairs({bindingsreload='FPVBindingsReload',actionmodesreload='FPVActionModesReload',aircraftreload='FPVAircraftReload'})do
         assert(select(2,env.parse('19 '..kind..' 1'))==command)
         for _,value in ipairs({'0','01','2','1 0','1 quit'})do assert(not env.parse('19 '..kind..' '..value))end
     end
@@ -117,7 +121,7 @@ test('live flight settings validate and persist speed and camera angle',function
     assert(not settings.parse('2 -5'));assert(not settings.parse('2 100'))
     for _,speed in ipairs({'0','0.75','2.5','5','0.000001'}) do
         assert(select(2,env.parse('44 flight '..speed..' 25'))=='FPVSettings '..speed..' 25')
-        assert(settings.parse(speed..' 25')==tonumber(speed))
+        assert(settings.parse(speed..' 25')==math.max(1,tonumber(speed)))
     end
     assert(not settings.parse('5.01 25'));assert(not settings.parse('1..2 25'))
     local rawOpen=io.open
@@ -128,9 +132,9 @@ test('live flight settings validate and persist speed and camera angle',function
     assert(settings.save('mock/',cfg,4,45));assert(cfg.speed_preset==4 and cfg.camera_tilt==45)
     local restored={};settings.load('mock/',restored)
     assert(restored.speed_preset==4 and restored.camera_tilt==45)
-    assert(settings.save('mock/',cfg,0.000001,25))
-    settings.load('mock/',restored);assert(restored.speed_preset==0.000001)
-    assert(settings.save('mock/',cfg,0,25));settings.load('mock/',restored);assert(restored.speed_preset==0)
+    assert(not settings.save('mock/',cfg,0.000001,25)and cfg.speed_preset==4)
+    assert(not settings.save('mock/',cfg,0,25)and cfg.speed_preset==4)
+    saved='0.000001 25\n';settings.load('mock/',restored);assert(restored.speed_preset==1 and saved=='0.000001 25\n')
     assert(settings.save('mock/',cfg,4,45))
     io.open=function() return nil end
     assert(not settings.save('mock/',cfg,1,0));assert(cfg.speed_preset==4)
@@ -150,5 +154,11 @@ test('pickup responses preserve concrete error codes',function()
     assert(reply=='2 error artifact_too_far\n')
     poll(0.2);assert(reply=='2 error artifact_too_far\n')
     io.open=original
+end)
+test('build selection accepts only the four explicit preset choices',function()
+    for id=0,3 do assert(select(2,env.parse('51 aircraftpreset '..id))=='FPVAircraftPreset '..id)end
+    for _,id in ipairs({'4','-1','1.0','01','1 quit'})do assert(not env.parse('51 aircraftpreset '..id))end
+    assert(select(2,env.parse('52 aircraftpresetcurrent 1'))=='FPVAircraftPresetCurrent')
+    for _,bad in ipairs({'0','2','01','1 3','1 quit',''})do assert(not env.parse('52 aircraftpresetcurrent '..bad))end
 end)
 print(n..' environment tests passed')

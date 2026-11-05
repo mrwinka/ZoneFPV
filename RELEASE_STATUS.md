@@ -1,3 +1,34 @@
+# ZoneFPV 0.3.0 RC3 — prepared prerelease status
+
+Prepared on **2026-11-05**. RC3 is the primary new release candidate. **Publication and remote downloads have not yet been verified in this status snapshot.** Older RC1, RC2 and 0.2.x downloads are retained as archives. Nothing below claims stable status or a passed live-game soak.
+
+## Prepared artifact
+
+- Archive: **ZoneFPV-0.3.0-RC3.zip**, **2,095,739 bytes**.
+- SHA-256: **b331a18c280ea1fa98aa634263f9655b2cf206114eeb95cb08ac5ca667eec954**.
+- Verified **167 ZIP members**, **166 full-file checksums**, **149 runtime-manifest entries** (145 runtime files and four content containers).
+- All **98 Lua modules** compiled without execution; all **96 identified local import targets** are present. Seven PowerShell scripts parsed. Win64 Setup CheckOnly passed without installing or changing game files.
+- Required **42 native exports** were inspected across the native/sensory DLLs without running game API functions.
+- Package details: RELEASE_VERIFICATION.json, RELEASE_SHA256SUMS.txt and Release-Payload.json. Validation detail: VALIDATION.md.
+
+## Tests and source build
+
+**92 native service contracts and 15 targeted thermal fixture cases passed.** The qualified full Lua inventory is **209 passed, 37 failed, five skipped**; the full suite is **not green**. Several suites require fixture arguments. Four thermal fixture mismatches were inspected, while 14 captured-cleanup cases remain blocked by their shared fixture and unvalidated; not every other failure is classified.
+
+Matching sensory source/profile are included as src/native_sensory_gate.cpp and src/sensory_profile.h. Their binding receipt identifies the same sensory DLL hash as this package. Sensory-Build.ps1 -NoStage compiled successfully in the public checkout without installing or replacing runtime files. The profile is exact-game-build-specific; no byte-identical reproducible build is promised.
+
+## Remaining live limitations
+
+The final packaged payload has not completed live acceptance or long soak testing. **White distant areas are not confirmed fixed; thermal after repeated FPV flights is not established fixed.** Adaptive world/render/foliage loading can reduce applied distance when memory is short while retaining the requested setting. No blanket FPS, crash or compatibility guarantee is made.
+
+Installer target: **Win64**, not WinGDK. Compatible UE4SS and an enabled EngineTick hook/API are required separately. Vortex installation remains unverified. Nexus controls its own scan/quarantine status; no completed Nexus review or successful Nexus re-download is claimed here.
+
+---
+
+# Archived RC2 publication status
+
+The following record describes the superseded RC2 release and its historical publication checks.
+
 # ZoneFPV 0.3.0 RC2 — publication status
 
 Status on 2026-10-16: **the corrected RC2 installer is published on GitHub and Nexus. GitHub downloads are verified. Nexus has quarantined the new file and does not currently allow its download.**

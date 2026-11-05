@@ -10,7 +10,40 @@ bool __fastcall concussionOriginalFixture(void* instance,std::uint64_t name,floa
     concussionForwardedName=name;concussionForwardedValue=value;
     return concussionOriginalResult;
 }
+void concussionProfileFixtureTests() {
+    auto* image=static_cast<unsigned char*>(VirtualAlloc(nullptr,gameImageSize,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));assert(image);
+    auto* dos=reinterpret_cast<IMAGE_DOS_HEADER*>(image);dos->e_magic=IMAGE_DOS_SIGNATURE;dos->e_lfanew=0x100;
+    auto* nt=reinterpret_cast<IMAGE_NT_HEADERS64*>(image+0x100);
+    nt->Signature=IMAGE_NT_SIGNATURE;nt->FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;
+    nt->FileHeader.TimeDateStamp=0x2b1aeebf;nt->OptionalHeader.Magic=IMAGE_NT_OPTIONAL_HDR64_MAGIC;nt->OptionalHeader.SizeOfImage=0xb954000;
+    const auto window=[&](std::uintptr_t rva,const auto& bytes){std::memcpy(image+rva,bytes,sizeof(bytes));};
+    window(updatedConcussionSetterRva,updatedConcussion_setterPrologue);window(0x241db49,updatedConcussion_worldBinding);
+    window(0x241db9b,updatedConcussion_collectionBinding);window(0x36f378,updatedConcussion_worldCollectionArray);
+    window(0x575e7fe,updatedConcussion_kismetSetterABI);window(0x241dbf8,updatedConcussion_collectionNameArray);
+    assert(concussionUpdatedProfileBytes(image) && nativeGameBuildHeaders(image)==NativeGameBuild::Updated);
+    for (const auto rva:{updatedConcussionSetterRva,std::uintptr_t{0x241db49},std::uintptr_t{0x241db9b},
+        std::uintptr_t{0x36f378},std::uintptr_t{0x575e7fe},std::uintptr_t{0x241dbf8}}) {
+        image[rva]^=1;assert(!concussionUpdatedProfileBytes(image));image[rva]^=1;
+    }
+    dos->e_magic^=1;assert(!concussionUpdatedProfileBytes(image));dos->e_magic^=1;
+    nt->Signature^=1;assert(!concussionUpdatedProfileBytes(image));nt->Signature^=1;
+    nt->FileHeader.Machine^=1;assert(!concussionUpdatedProfileBytes(image));nt->FileHeader.Machine^=1;
+    nt->FileHeader.TimeDateStamp^=1;assert(!concussionUpdatedProfileBytes(image));nt->FileHeader.TimeDateStamp^=1;
+    nt->OptionalHeader.Magic^=1;assert(!concussionUpdatedProfileBytes(image));nt->OptionalHeader.Magic^=1;
+    nt->OptionalHeader.SizeOfImage^=1;assert(!concussionUpdatedProfileBytes(image));nt->OptionalHeader.SizeOfImage^=1;
+    assert(concussionUpdatedProfileBytes(image) && !concussionProfileBytes(image));
+    // Retain the original build's feature-local signature and selection too.
+    window(concussionSetterRva,concussion_setterPrologue);window(0x24e5203,concussion_worldBinding);
+    window(0x24e5255,concussion_collectionBinding);window(0x2ddcc8,concussion_worldCollectionArray);
+    window(0x57b1822,concussion_kismetSetterABI);window(0x24e52b2,concussion_collectionNameArray);
+    nt->FileHeader.TimeDateStamp=gameTimestamp;nt->OptionalHeader.SizeOfImage=gameImageSize;
+    assert(nativeGameBuildHeaders(image)==NativeGameBuild::Legacy && concussionProfileBytes(image) && !concussionUpdatedProfileBytes(image));
+    image[concussionSetterRva]^=1;assert(!concussionProfileBytes(image));
+    assert(VirtualFree(image,0,MEM_RELEASE));
+    std::cout<<"PASS Updated concussion setter profile: all6 exact windows and6 PE header corruptions reject, valid current accepts, original Legacy profile retained without cross-build selection\n";
+}
 void concussionFixtureTests() {
+    concussionProfileFixtureTests();
     alignas(8) std::array<unsigned char,0x200> world{};
     alignas(8) std::array<unsigned char,0x80> collection{};
     alignas(8) std::array<unsigned char,0x100> instance{},otherInstance{};

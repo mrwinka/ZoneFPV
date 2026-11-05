@@ -373,7 +373,10 @@ function M.new(root,loader)
         return pcall(self.concussionSourceFuncs.disarm)
     end
     function client:metadata(pawn,actors)
-        local ok,err=self:open();if not ok then return nil,err end
+        -- Passive binocular metadata has its own verified native profile.
+        -- Opening combat first would reject a supported scanner on a newer
+        -- executable and unnecessarily initialize unrelated damage hooks.
+        if type(loader)~='function'then return nil,'package.loadlib unavailable'end
         if not self.metadataFn then
             local fn,why=loader(root..'ZoneFPVNative.dll','zonefpv_metadata_query')
             if type(fn)~='function' then return nil,'native metadata: '..tostring(why) end
@@ -396,7 +399,7 @@ function M.new(root,loader)
         local written=file:write(table.concat(rows));local closed=file:close()
         if not written or not closed then return nil,'native metadata control write failed' end
         os.remove(root..'native-metadata-status.txt')
-        ok,err=pcall(self.metadataFn)
+        local ok,err=pcall(self.metadataFn)
         if not ok then return nil,tostring(err) end
         file,why=io.open(root..'native-metadata-status.txt','rb')
         if not file then return nil,tostring(why) end

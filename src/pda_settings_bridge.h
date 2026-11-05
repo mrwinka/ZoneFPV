@@ -15,12 +15,29 @@ inline bool integer(const std::string& token,Integer& value){
     Integer result=0;for(const auto c:token){if(c<'0'||c>'9')return false;const auto digit=static_cast<unsigned>(c-'0');if(result>(maxInteger-digit)/10)return false;result=result*10+digit;}
     value=result;return true;
 }
-inline bool section(Integer value){return value==1||value==9||value==10;}
+inline bool section(Integer value){return value==1||value==9||value==10||(value>=11&&value<=14);}
+inline int aircraftSection(size_t index){
+    if(index>=aircraftProfile::count)return -1;const auto& field=aircraftProfile::fields[index];
+    const std::string name=field.name;if(name=="presetId"||name.compare(0,8,"journal.")==0)return -1;
+    if(field.section==0)return 11;if(field.section==1)return 12;
+    if(field.section==2&&name.compare(0,5,"wind.")==0)return 13;
+    if(field.section==2&&name.compare(0,5,"link.")==0)return 14;return -1;
+}
+inline bool aircraftValue(const Request& request,double& value){
+    const auto& args=request.args;
+    if(args.size()!=3||args[0]>=aircraftProfile::count||aircraftSection(static_cast<size_t>(args[0]))!=request.section
+       ||args[1]>1||args[2]>maxInteger||(args[1]&&args[2]==0))return false;
+    value=static_cast<double>(args[2])/1000000.0*(args[1]?-1.0:1.0);
+    const auto& field=aircraftProfile::fields[static_cast<size_t>(args[0])];
+    if(!std::isfinite(value)||value<field.minimum||value>field.maximum||(field.integer&&value!=std::floor(value)))return false;
+    const std::string name=field.name;
+    return !((name=="link.controlDropEvery"||name=="link.videoDropEvery")&&value>0&&value<2);
+}
 inline std::vector<std::string> tokens(const std::string& text){std::istringstream input(text);std::vector<std::string> result;std::string value;while(input>>value){if(result.size()==16)return {};result.push_back(value);}return result;}
 inline bool parseOwner(const std::string& text,Owner& owner){
     const auto fields=tokens(text);if(fields.size()!=8||fields[0]!="1")return false;
     std::array<Integer,7> values{};for(size_t i=0;i<values.size();++i)if(!integer(fields[i+1],values[i]))return false;
-    if(!values[0]||!values[1]||!values[2]||values[3]>1||values[4]>10||values[5]>1||values[1]!=values[6]||(values[3]&&!section(values[4])))return false;
+    if(!values[0]||!values[1]||!values[2]||values[3]>1||values[4]>14||values[5]>1||values[1]!=values[6]||(values[3]&&!section(values[4])))return false;
     owner={values[0],values[1],values[2],values[3]!=0,static_cast<int>(values[4]),values[5]!=0};return true;
 }
 inline bool parseRequest(const std::string& text,Request& request){
@@ -30,7 +47,8 @@ inline bool parseRequest(const std::string& text,Request& request){
     Request parsed{sessionId,id,epoch,static_cast<int>(page),fields[5],{}};
     for(size_t i=6;i+1<fields.size();++i){Integer value=0;if(!integer(fields[i],value))return false;parsed.args.push_back(value);}
     const auto& kind=parsed.kind;const auto& args=parsed.args;
-    if(kind=="modes"){if(page!=9||args.size()!=2||args[0]>7||args[1]>1)return false;}
+    if(kind=="aircraftfield"){double value=0;if(!aircraftValue(parsed,value))return false;}
+    else if(kind=="modes"){if(page!=9||args.size()!=2||args[0]>7||args[1]>1)return false;}
     else{
         if(args.size()!=1)return false;const auto value=args[0];
         if(kind=="device"){if(page!=1||value>std::numeric_limits<unsigned>::max())return false;}
@@ -41,8 +59,10 @@ inline bool parseRequest(const std::string& text,Request& request){
         else if(kind=="language"){if(page!=10||value>4)return false;}
         else if(kind=="theme"){if(page!=10||value>1)return false;}
         else if(kind=="audio"){if(page!=10||value>100)return false;}
+        else if(kind=="audioprofile"){if(page!=10||value>=droneAudio::soundProfileCount)return false;}
         else if(kind=="limit"){if(page!=10||!value||value>2147483647)return false;}
         else if(kind=="limitreset"){if(page!=10||value)return false;}
+        else if(kind=="ratesimport"||kind=="ratesexport"){if(page!=11||value)return false;}
         else return false;
     }
     request=std::move(parsed);return true;
@@ -100,6 +120,10 @@ class Bridge{
     }
     bool execute(const Request& request,const action_bindings::Sample& sample,ULONGLONG now){
         const auto arg=static_cast<unsigned>(request.args[0]);const auto& kind=request.kind;
+        if(kind=="aircraftfield"){
+            double value=0;if(!aircraftValue(request,value))return reject("aircraft_field",L"Недопустимый параметр профиля.");
+            return weatherMenu::aircraftApplyHeadlessField(static_cast<size_t>(request.args[0]),value);
+        }
         if(kind=="device"){
             if(arg){std::lock_guard<std::mutex> lock(controllers::mutex);if(std::none_of(controllers::available.begin(),controllers::available.end(),[&](const controllers::Device& device){return device.id==arg;}))return reject("device_unavailable",L"Выбранный контроллер недоступен. Обновите список устройств.");}
             cancel();return weatherMenu::selectDevice(arg);
@@ -126,6 +150,8 @@ class Bridge{
         if(kind=="language")return weatherMenu::applyLanguage(static_cast<int>(arg));
         if(kind=="theme")return weatherMenu::applyTheme(static_cast<int>(arg));
         if(kind=="audio")return weatherMenu::applyAudio(static_cast<int>(arg));
+        if(kind=="audioprofile")return weatherMenu::applyAudioProfile(static_cast<int>(arg));
+        if(kind=="ratesimport"||kind=="ratesexport")return weatherMenu::aircraftTransferRatesHeadless(kind=="ratesimport");
         if(kind=="limit"||kind=="limitreset"){
             const bool result=weatherMenu::applyObjectLimit(static_cast<int>(arg),kind=="limitreset");limit_=objectLimit::read(weatherMenu::enginePath());return result;
         }
@@ -157,7 +183,7 @@ class Bridge{
              <<(limit_.ok&&limit_.hasValue?limit_.value:objectLimit::suggested)<<' '
              <<hex(status)<<' '<<devices.size()<<'\n';
         for(const auto& device:devices)state<<"D "<<device.id<<' '<<device.kind<<' '<<hex(device.name)<<'\n';
-        state<<"P "<<weatherMenu::profileChoice<<"\nB";for(const auto value:weatherMenu::getCurrentBindings())state<<' '<<value;
+        state<<"P "<<weatherMenu::profileChoice<<' '<<droneAudio::soundProfile.load()<<"\nB";for(const auto value:weatherMenu::getCurrentBindings())state<<' '<<value;
         state<<"\nL";for(const auto value:weatherMenu::bindingCodes)state<<' '<<hex(weatherMenu::bindingLabel(value));
         state<<"\nM";for(const auto value:action_bindings::loadModes(root_).values())state<<' '<<value;
         state<<"\nA";for(const auto value:sample.controller.axes)state<<' '<<value;

@@ -2,6 +2,7 @@
 #include <cwchar>
 #include <cerrno>
 #include <cstdlib>
+#include "native_concussion_source_updated.h"
 // Remove only captured local-pawn concussion/blast feedback through the game's
 // normal effect lifecycle. SID is the game's signed string-table key, not FName.
 namespace {
@@ -46,6 +47,7 @@ struct SourceState {
     ULONGLONG refreshed=0;
 } sourceState;
 bool sourceProfile(const unsigned char* image) {
+    if (nativeGameBuildHeaders(image)==NativeGameBuild::Updated) return concussionSourceUpdated::matches(image);
     return bytesMatch(image,0x292b6c,source_remove,sizeof(source_remove)) &&
         bytesMatch(image,0x2636a70,source_retain,sizeof(source_retain)) &&
         bytesMatch(image,0x2f54785,source_core,sizeof(source_core)) &&
@@ -176,11 +178,15 @@ bool sourceParse(const char* text,SourceState& s) {
 }
 BOOL CALLBACK initializeSource(PINIT_ONCE,void*,void**) {
     const auto game=GetModuleHandleW(nullptr);const auto image=reinterpret_cast<const unsigned char*>(game);
-    if (!verifiedImageIdentity(game) || !sourceProfile(image)) {sourceState.error=2;return TRUE;}
+    const auto build=nativeGameBuild(game);
+    if (build==NativeGameBuild::Unsupported || !sourceProfile(image)) {sourceState.error=2;return TRUE;}
     const auto base=reinterpret_cast<std::uintptr_t>(image);
-    concussionArrayGlobals={base+0xa0e68d0,base+0xa0e68e4};
-    sourceStringManager=base+0xb120760;sourceRetain=reinterpret_cast<SourceRetain>(base+0x2636a70);
-    sourceRemove=reinterpret_cast<SourceRemove>(base+0x292b6c);sourceState.ready=true;return TRUE;
+    const bool updated=build==NativeGameBuild::Updated;
+    concussionArrayGlobals=updated?ConcussionArrayGlobals{base+updatedConcussionChunksRva,base+updatedConcussionCountRva}
+        :ConcussionArrayGlobals{base+0xa0e68d0,base+0xa0e68e4};
+    sourceStringManager=base+(updated?concussionSourceUpdated::stringManagerRva:0xb120760);
+    sourceRetain=reinterpret_cast<SourceRetain>(base+(updated?concussionSourceUpdated::retainRva:0x2636a70));
+    sourceRemove=reinterpret_cast<SourceRemove>(base+(updated?concussionSourceUpdated::removeRva:0x292b6c));sourceState.ready=true;return TRUE;
 }
 void sourceReport() {
     const auto path=root+L"native-concussion-source-status.txt",temp=path+L".tmp";FILE* f=nullptr;

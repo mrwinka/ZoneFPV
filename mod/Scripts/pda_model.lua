@@ -6,7 +6,25 @@ local modes=dofile(here..'vision_modes.lua')
 local artifactSettings=dofile(here..'artifact_settings.lua')
 local weaponSettings=dofile(here..'weapon_settings.lua')
 local osdModel=dofile(here..'pda_osd.lua')
+local aircraft=dofile(here..'aircraft_profiles.lua')
+local rates=dofile(here..'rates.lua')
+local settingsSchema=dofile(here..'pda_settings.lua')
 local M={}
+function M.rateCurves(s)
+    local cfg=s and s.cfg or{};local p=cfg.aircraftProfile or aircraft.defaults()
+    if not aircraft.validate(p)then return end
+    local profile=aircraft.rateProfile(p);local result={maximum=100,axes={}}
+    for _,axis in ipairs({'roll','pitch','yaw'})do
+        local curve={axis=axis,points={}}
+        for i=0,20 do
+            local value=rates.degrees(profile,axis,i/20,p[axis..'_rate'],p.expo,0)
+            curve.points[#curve.points+1]={x=i/20,value=value};result.maximum=math.max(result.maximum,value)
+        end
+        result.axes[#result.axes+1]=curve
+    end
+    result.maximum=math.ceil(result.maximum/100)*100
+    return result
+end
 local function clamp(v,a,b)return math.max(a,math.min(b,v))end
 local function finite(v,fallback)
     return type(v)=='number' and v==v and v~=math.huge and v~=-math.huge and v or fallback
@@ -20,6 +38,11 @@ local function precise(v)
     -- not round an untouched multiplier to the slider's display precision.
     local text=string.format('%.6f',v):gsub('0+$',''):gsub('%.$','')
     return text
+end
+local function aircraftDisplay(v)
+    -- Keep profile/transport precision; shorten only the displayed value.
+    local text=string.format('%.3f',v):gsub('0+$',''):gsub('%.$','')
+    return text=='-0' and '0' or text
 end
 local function experimentCommand(current,key,value)
     local tokens={}
@@ -66,20 +89,26 @@ function M.sections(s,translate)
         end
         local r=row(p,label,format(number),function(direction)return command(rounded(number+(direction or 1)*step))end,'slider',help)
         r.number,r.min,r.max,r.step=number,minimum,maximum,step
+        r.snap=rounded
         r.set=function(value)return command(rounded(value))end
         r.format=function(value)return format(rounded(value))end
         return r
     end
-    local speed=clamp(finite(cfg.speed_preset,2),0,5)
+    local speed=clamp(finite(cfg.speed_preset,2),1,5)
     local tilt=clamp(finite(cfg.camera_tilt,25),0,60)
     local range=clamp(finite(radio.range,1500),50,20000)
     local attenuation=clamp(finite(radio.attenuation,2),0,5)
     local multiplier=function(value)return string.format('%.2f ×',value)end
     local p=page('Основное','Настройки применяются сразу. Закройте КПК, чтобы продолжить полёт.')
+    local build=cfg.aircraftPreset or(cfg.aircraftProfile and cfg.aircraftProfile.presetId)or 0
+    local buildChoice=row(p,'Сборка',tr(({'Пользовательская','3 inch / 350 g','5 inch / 650 g','7 inch / 920 g'})[build+1]),
+        function(d)return 'FPVAircraftPreset '..cycle(build,{0,1,2,3},d)end,'choice',
+        'Выбор сборки включает её массу, инерцию и подходящий аккумулятор. Завершает текущий полёт. Пользовательский профиль сохраняется.')
+    buildChoice.disabled=s.settings and s.settings.pending==true or false
     row(p,'Режим полёта',string.upper(cfg.flight_mode or 'acro'),function(d)return 'FPVMode '..cycle(cfg.flight_mode,{'angle','acro','3d'},d)end,'choice',
         'ANGLE выравнивает дрон; ACRO даёт свободное вращение; 3D добавляет обратную тягу. Смена режима завершает полёт.')
-    slider(p,'Множитель скорости',speed,0,5,.05,multiplier,function(value)return string.format('FPVSettings %.2f %d',value,tilt)end,
-        '2× — обычная скорость. Больше значение — быстрее дрон; 0 отключает тягу, дрон падает.')
+    slider(p,'Множитель скорости',speed,1,5,.05,multiplier,function(value)return string.format('FPVSettings %.2f %d',value,tilt)end,
+        '2× — обычная скорость. Диапазон от 1× до 5×. Моторы отключаются отдельной кнопкой.')
     option(p,'Альтернативный режим FPV','alternate','В альтернативном режиме персонаж остаётся на старте. Смена режима завершает полёт.')
     option(p,'Свободный полёт сквозь стены','noclip','Отключает столкновения с геометрией мира во время FPV.')
     option(p,'Разрешить запуск с поднятым газом','hotstart','Позволяет начать полёт, даже если стик газа не опущен.')
@@ -134,10 +163,10 @@ function M.sections(s,translate)
     p=page('Камера','Наклон, ночное и тепловое видение, изображение.')
     slider(p,'Наклон камеры',tilt,0,60,1,function(value)return string.format('%d°',value)end,
         function(value)return string.format('FPVSettings %s %d',precise(speed),value)end,'Угол камеры вверх относительно корпуса дрона.')
-    local mode=s.vision or 0
+    local mode=modes.normalize(s.vision or 0)
     local modeInfo=modes.modes and modes.modes[mode]
     row(p,'Режим видения',tr(mode==0 and 'Выкл.' or modeInfo and (modeInfo.label or modeInfo.name) or tostring(mode)),
-        function(d)return 'FPVVision '..tostring((mode+d)%(modes.max+1))end,'choice',
+        function(d)return 'FPVVision '..tostring(modes.nextPublic(mode,d or 1))end,'choice',
         'Тепловое изображение выделяет загруженных персонажей; стены закрывают силуэты.')
     local styles={'Выкл.','Classic FPV','Clean analog','Monochrome','Worn VHS'}
     local style=cfg.analog_style or 0
@@ -164,9 +193,54 @@ function M.sections(s,translate)
         'Меняет погоду в текущем мире.')
     row(p,'Время суток',s.hour and string.format('%02d:00',s.hour)or tr('Текущее'),function(d)return 'XSetWeatherTime '..(((s.hour or 12)+d)%24)..' 0 0' end,'choice',
         'Выбирает час суток в текущем мире.')
-    local scales={1,1.25,1.5,2,3,4,5}
-    slider(p,'Дальность загрузки геометрии',s.distance or 0,0,6,1,function(value)return string.format('%g ×',scales[value+1])end,
-        function(value)return 'FPVDistance '..value end,'1× — обычная дальность. Больше значение — больше видимых деталей и нагрузка на компьютер.')
+    local scales={1,1.25,1.5,2,3,5,10}
+    local distanceRow=slider(p,'Дальность прорисовки',s.distance or 0,0,6,1,function(value)return string.format('%g ×',scales[value+1])end,
+        function(value)return 'FPVDistance '..value end,'Увеличивает дальность геометрии мира. Загрузка начинается сразу и растёт по шагам при доступной памяти. После FPV возвращается исходная дальность.')
+    local loading=s.distanceStatus
+    if type(loading)=='table' then
+        local partial=loading.pending and (loading.grids or 0)<(loading.total or 10)
+            and ((loading.requested or 0)>0 or loading.selected==0 or loading.restoring)
+        local detail
+        if loading.limited then detail=tr('Увеличение отложено защитой памяти.')
+        elseif partial then
+            detail=tr('Применение ещё не подтверждено. Повторная попытка выполняется автоматически.')
+        elseif loading.requested~=loading.selected then detail=tr('Дальность увеличивается постепенно.')
+        elseif loading.pending then detail=tr('Применение ещё не подтверждено. Повторная попытка выполняется автоматически.')end
+        local applied=finite(loading.multiplier,1)
+        local statusText=string.format(tr('Применено: %g ×.'),applied)
+        if partial then
+            -- A partially updated set of grids must not be shown as one fully
+            -- applied distance. The saved slider remains the requested value.
+            statusText=tr('Изменение дальности применено не полностью.')
+        end
+        -- The saved thumb remains the requested multiplier; live feedback is
+        -- visible on the row as well as in its selected-item help.
+        if partial then distanceRow.value=string.format('%g × → %g × · %d/%d',scales[(s.distance or 0)+1],scales[(loading.requested or 0)+1],loading.grids or 0,loading.total or 10)
+        elseif loading.limited then distanceRow.value=string.format(tr('%g × → %g × (память)'),scales[(s.distance or 0)+1],applied)
+        else distanceRow.value=string.format('%g × → %g ×',scales[(s.distance or 0)+1],applied)end
+        local treeText=''
+        local trees=loading.trees
+        if type(trees)=='table'then
+            if trees.available and finite(trees.multiplier,0)>0 and trees.multiplier<=10 then
+                treeText='\n'..string.format(tr('Деревья: %g ×.'),trees.multiplier)
+                if trees.clamped then treeText=treeText..' '..tr('Достигнут предел прорисовки.')
+                elseif trees.limited then treeText=treeText..' '..tr('Увеличение отложено защитой памяти.')end
+            else treeText='\n'..tr(trees.pending and 'Деревья: ожидается подтверждение.'or trees.foreign and 'Деревья: внешняя настройка.'or 'Деревья: нет данных.')end
+        end
+        if loading.treeGridState==2 then treeText=treeText..'\n'..tr('Дальние деревья: нет подтверждения.')end
+        local render=loading.render
+        if type(render)=='table'then
+            local renderText
+            if render.available and finite(render.multiplier,0)>0 then
+                renderText=string.format(tr('Загруженные объекты: %g ×.'),render.multiplier)
+                if render.clamped then renderText=renderText..' '..tr('Достигнут предел прорисовки.')
+                elseif render.limited then renderText=renderText..' '..tr('Увеличение прорисовки ограничено защитой памяти.')end
+            else
+                renderText=tr(render.pending and 'Прорисовка ожидает подтверждения.'or render.foreign and 'Прорисовка изменена внешней настройкой.'or 'Прорисовка недоступна.')
+            end
+            distanceRow.help=distanceRow.help..'\n'..tr('Дальность мира: ')..statusText..string.format(' · %d/%d',loading.grids or 0,loading.total or 10)..(detail and ' '..detail or '')..treeText..'\n'..renderText
+        else distanceRow.help=distanceRow.help..'\n'..tr('Дальность мира: ')..statusText..string.format(' · %d/%d',loading.grids or 0,loading.total or 10)..(detail and ' '..detail or '')..treeText end
+    end
 
     p=page('Связь','Дальность и помехи радиосигнала. RSSI показывает связь с точкой старта.')
     local function signal(on,newRange,newAttenuation)return string.format('FPVSignal %d %d %s',on and 1 or 0,newRange,precise(newAttenuation))end
@@ -194,13 +268,15 @@ function M.sections(s,translate)
         function(value)return string.format('FPVCollectRange %.1f',value)end,
         'Максимальное расстояние от дрона до артефакта для сбора. По умолчанию 3 м; детектор обнаруживает артефакты до 100 м.')
 
-    p=page('Прочность','Повреждения дрона, атаки врагов и защита персонажа.')
-    feature(p,'Прочность дрона','droneHP','Сильные столкновения повреждают дрон. При 0 HP он падает; мягкие посадки безопасны.')
-    feature(p,'Реакция NPC и мутантов','reaction','Враги замечают и атакуют дрон. Эта настройка также включает его прочность.')
-    feature(p,'Урон от аномалий','anomalyDamage','Аномалии повреждают дрон. Эта настройка также включает его прочность.')
+    p=page('Прочность','Повреждения дрона и атаки врагов.')
+    feature(p,'Прочность дрона','droneHP','Главный выключатель всего урона дрону: столкновения, враги и аномалии. При 0 HP дрон падает.')
+    feature(p,'Реакция NPC и мутантов','reaction','Враги замечают и атакуют дрон в обычном FPV. Урон действует только при включённой прочности; альтернативный режим не перемещает персонажа за дроном.')
+    feature(p,'Урон от аномалий','anomalyDamage','Аномалии повреждают дрон только при включённой прочности. Эта настройка не включает прочность автоматически.')
+    slider(p,'Множитель урона от аномалий',finite(exp.anomalyDamageMultiplier,1),0,5,.05,multiplier,
+        function(value)return string.format('FPVAnomalyDamageMultiplier %.2f',value)end,
+        '1× сохраняет обычный урон аномалий; 0 отключает только этот урон. Физические эффекты аномалий сохраняются.')
     slider(p,'Множитель урона от столкновений',s.impact or 2,0,5,.05,multiplier,function(value)return string.format('FPVImpact %.2f',value)end,
         '2× — обычный урон от столкновений; 0 отключает его. Урон от врагов и аномалий не меняется.')
-    option(p,'Неуязвимость персонажа','god','Защищает персонажа игрока. Прочность и повреждения дрона настраиваются отдельно.')
 
     p=page('Боевой режим','Выберите оснащение перед запуском. Изменение настроек завершает полёт; новый полёт пополняет заряды.')
     local armament=weaponSettings.value(s.armament)
@@ -266,6 +342,9 @@ function M.sections(s,translate)
     row(p,'Язык',({'Русский','Українська','English','Polski','Deutsch'})[language+1],function(d)return setting('language',{(language+(d or 1))%5})end,'choice','Язык меню.')
     slider(p,'Звук моторов и громкость',settings.volume or 20,0,100,1,function(v)return string.format('%d%%',v)end,
         function(v)return setting('audio',{v})end,'Громкость моторов дрона; 0% выключает звук.')
+    local sound=math.floor(clamp(finite(settings.audioProfile,0),0,2))
+    row(p,'Профиль звука дрона',tr(({'Стандартный','Лёгкий / высокие обороты','Тяжёлый / низкие обороты'})[sound+1]),
+        function(d)return setting('audioprofile',{(sound+(d or 1))%3})end,'choice','Меняет звучание моторов сразу, сохраняя громкость.')
     local limit=settings.objectLimit or {};local savedLimit=limit.has and limit.value or ''
     local number=row(p,'Лимит объектов игры',savedLimit,function()return nil end,'number','Дополнительная настройка памяти. Изменение вступает в силу после перезапуска игры.')
     number.placeholder=tr('По умолчанию');number.min,number.max=1,2147483647
@@ -275,16 +354,90 @@ function M.sections(s,translate)
         return setting('limit',{v})
     end
     backend(p,'Восстановить лимит по умолчанию',tr('По умолчанию'),'limitreset',{0},'Удаляет только настройку лимита объектов; требуется перезапуск игры.')
+    option(p,'Неуязвимость персонажа','god','Защищает персонажа игрока. Прочность и повреждения дрона настраиваются отдельно.')
+    local aircraftPages={
+        page('Рейты','Чувствительность стиков и скорость вращения. Все изменения сохраняются в пользовательском профиле.'),
+        page('Сборка дрона','Размеры, масса, моторы, батарея и физика. Изменение завершает текущий полёт.'),
+        page('Ветер','Постоянный ветер и порывы. Изменения применяются через полный профиль дрона.'),
+        page('Каналы связи','Отдельные каналы управления и видео. Тестовые обрывы отключены при интервале 0.'),
+    }
+    local complete=cfg.aircraftProfile or aircraft.defaults()
+    local readyBuild=row(aircraftPages[2],'Готовая сборка',tr(({'Пользовательская','3 inch / 350 g','5 inch / 650 g','7 inch / 920 g'})[build+1]),
+        function(d)return 'FPVAircraftPreset '..cycle(build,{0,1,2,3},d)end,'choice',
+        '3″: 350 г, 4S 850 mAh; 5″: 650 г, 6S 1500 mAh; 7″: 920 г, 6S 3000 mAh. Включают динамику сборки. Режим полёта сохраняется. Пользовательская сборка не удаляется.')
+    readyBuild.disabled=buildChoice.disabled
+    local fitted,fitSummary=aircraft.fitMotors(complete)
+    local fitHelp=tr('Подбирает размах моторов, винты и пределы момента под увеличенный корпус. Масса, батарея и рейты сохраняются. Сохраняет пользовательскую сборку и завершает текущий полёт.')
+    if fitted then
+        local a=fitSummary.after
+        fitHelp=fitHelp..' '..string.format(tr('Размах моторов: %.3f м; винты: %.1f″; момент крена/тангажа/рыскания: %.3f/%.3f/%.3f Н·м.'),
+            a.arm*2,a.prop/.0254,a.rollTorque,a.pitchTorque,a.yawTorque)
+    end
+    local fit=row(aircraftPages[2],'Подобрать моторы под габариты',
+        tr(not fitted and 'Вне допустимых диапазонов' or fitSummary.changed and 'Применить' or 'Уже подобрано'),
+        function()if fitted and fitSummary.changed and not buildChoice.disabled then return 'FPVAircraftFitMotors'end end,'action',fitHelp)
+    fit.disabled=buildChoice.disabled or not fitted or not fitSummary.changed
+    local function fieldCommand(index,value)
+        local magnitude=math.floor(math.abs(value)*1000000+.5)
+        return setting('aircraftfield',{index,value<0 and magnitude~=0 and 1 or 0,magnitude})
+    end
+    local function fieldStep(field)
+        if field.name=='battery.capacity'then return 50 end
+        if field.integer then return 1 end
+        if field.name:match('DropEvery$')then return 2 end
+        if field.max>=100 then return 1 end
+        if field.max>=10 then return .1 end
+        if field.max>=2 then return .01 end
+        return .001
+    end
+    for index,field in ipairs(aircraft.fields)do
+        local section=settingsSchema.aircraftSection(index-1)
+        if section then
+            local target=aircraftPages[section-10]
+            local value=clamp(finite(complete[field.name],field.default),field.min,field.max)
+            local help=tr('Сохраняется весь проверенный профиль. Остальные параметры не меняются.')
+            if field.name=='link.enabled'then help=tr('Раздельные каналы используют собственную дальность и качество, даже если общая симуляция RSSI выключена. Управление и видео настраиваются независимо.')end
+            if field.name:match('^physics%.bodySizeM%.')or field.name=='physics.armLengthM'or field.name=='physics.propDiameterM'then
+                help=tr('Габариты сборки учитывают корпус, винты, аккумулятор и камеру. Уменьшение корпуса не уменьшает размах винтов.')
+            elseif field.name=='radius'then help=tr('Радиус сферы используется только без динамики. С динамикой столкновения учитывают габариты всей сборки.')end
+            if field.name=='rates.model'then help=tr('При смене модели её 12 параметров осей получают подходящие начальные значения. Повторный выбор той же модели и импорт сохраняют вашу настройку.')end
+            local item
+            if field.integer and field.min==0 and field.max==1 then
+                item=toggle(target,field.label,value==1,function(on)return fieldCommand(index-1,on and 1 or 0)end,help)
+            elseif field.name=='rates.model'then
+                item=row(target,field.label,({'Legacy','Actual','Betaflight'})[value+1],function(direction)
+                    return fieldCommand(index-1,(value+(direction or 1))%3)
+                end,'choice',help)
+            else
+                item=slider(target,field.label,value,field.min,field.max,fieldStep(field),aircraftDisplay,
+                    function(nextValue)return fieldCommand(index-1,nextValue)end,help)
+                -- A direct scalar edit retains all six transport decimals;
+                -- arrows/drag still use the field's useful display step.
+                item.set=function(nextValue)
+                    if type(nextValue)~='number'or nextValue~=nextValue or math.abs(nextValue)==math.huge then return nil end
+                    return fieldCommand(index-1,clamp(nextValue,field.min,field.max))
+                end
+            end
+            item.aircraftField=field.name;item.schemaFieldIndex=index-1
+        end
+    end
+    local ratesImport=backend(aircraftPages[1],'Импорт рейтов','rates-import.txt','ratesimport',{0},
+        'Читает rates-import.txt из папки ZoneFPV: профиль рейтов ZoneFPV или CLI Betaflight. Меняются только рейты, остальные параметры сборки сохраняются.')
+    ratesImport.rateFile='rates-import.txt'
+    ratesImport.disabled=s.settings and s.settings.pending==true or false
+    local ratesExport=backend(aircraftPages[1],'Экспорт рейтов','rates-export.txt','ratesexport',{0},
+        'Сохраняет текущие рейты в rates-export.txt в папке ZoneFPV. Этот файл можно импортировать обратно, включая модель Legacy.')
+    ratesExport.rateFile='rates-export.txt'
     return pages
 end
 function M.pages(s,translate)
     local sections=M.sections(s,translate);local tr=translate or function(x)return x end
     local groups={
-        {'Полёт','Режим и параметры полёта.',{1}},
+        {'Полёт','Режим и параметры полёта.',{1,13}},
         {'Изображение','Камера, эффекты видения и экранные показатели.',{3,4}},
         {'Оснащение','Вооружение, поиск целей и прочность дрона.',{9,7,8}},
-        {'Мир и связь','Окружение и радиосигнал.',{5,6}},
-        {'Настройки','Язык, пульт и кнопки.',{11,2,10}},
+        {'Мир и связь','Окружение и радиосигнал.',{5,14,6,15}},
+        {'Настройки','Язык, пульт и кнопки.',{11,2,10,12}},
     }
     local result={}
     for _,entry in ipairs(groups)do

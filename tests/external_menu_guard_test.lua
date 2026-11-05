@@ -11,6 +11,7 @@ local function controller(cursor,move,look)
     return pc
 end
 local function packet(seq,menu,focused,connected)
+    now=now+.051 -- Distinct producer snapshots cross the 20 Hz observation boundary.
     line=string.format('4 %d 100000 %d %d 32768 32768 0 32768 0 0 0 0 0 %d 0 %d',
         seq,connected and 1 or 0,focused and 1 or 0,menu and 1 or 0,seq)
 end
@@ -33,7 +34,7 @@ local replacement=controller(true,1,1);assert(guard:update(replacement))
 assert(pc.move==2 and pc.look==3 and replacement.move==2 and replacement.look==2)
 replacement.world=object();guard:update(replacement)
 assert(replacement.move==2 and replacement.look==2,'world replacement never stacks menu locks')
-line='partial';assert(not guard:update(replacement))
+line='partial';now=now+.051;assert(not guard:update(replacement))
 assert(replacement.move==1 and replacement.look==1 and replacement.bShowMouseCursor)
 packet(8,true,true,false);assert(not guard:update(pc));packet(9,true,true,false);guard:update(pc);guard:restore();guard:restore()
 assert(pc.move==2 and pc.look==3,'emergency restore is idempotent')
@@ -138,3 +139,56 @@ packet(3,true,true,false);assert(idle:update(active) and active.move==1 and acti
 packet(4,false,true,false);assert(not idle:update(active) and active.move==0 and active.look==0,
     'early idle return must never bypass release of owned menu locks')
 print('PASS closed-menu zero native reads, live lease and open/close counted ownership')
+local parked=M.new(function()return line end,input.parse,function()return now end,function()return epoch end,
+    function(value)return value.token end)
+local ownedPC=controller(false,4,5);ownedPC.token='original-controller'
+packet(1,false,true,false);parked:update(ownedPC)
+packet(2,true,true,false);assert(parked:update(ownedPC))
+local nativeReads=0
+for key,value in pairs(ownedPC)do
+    if type(value)=='function'then ownedPC[key]=function()nativeReads=nativeReads+1;error('retired controller read')end end
+end
+local lease=parked:abandon()
+assert(lease.pcID=='original-controller'and lease.move==1 and lease.look==1 and nativeReads==0)
+assert(parked:abandon()==nil and nativeReads==0,'a parked counter lease is returned once without old PC reads')
+print('PASS epoch abandon returns pre-captured scalar counted-lock lease without inspecting retired owner')
+
+do
+ local time,reads,parses,lastRead=0,0,0,0
+ local source={seq=1,time=300000,menu=false}
+ local capped=M.new(function()reads=reads+1;lastRead=time;return source end,
+  function(value)parses=parses+1;return {seq=value.seq,time=value.time,menu=value.menu}end,
+  function()return time end,function()return 300 end)
+ local native=0
+ local idlePC=setmetatable({}, {__index=function()native=native+1;error('closed poll inspected native owner')end})
+ assert(not capped:update(idlePC))
+ for i=1,1000 do time=i*.001;source.seq=i+1;assert(not capped:update(idlePC))end
+ assert(reads>=19 and reads<=21 and parses==reads and native==0,
+  'One thousand idle EngineTicks must observe the control file at most twenty-one times with zero native reads')
+ print(string.format('PASS external menu20Hz cap:1000 callbacks ->%d file reads/%d parses,0 native idle reads',reads,parses))
+ local livePC=controller(false,2,3)
+ local due=lastRead+.05;source.menu=true;source.seq=source.seq+1
+ time=due-.001;local before=reads
+ assert(not capped:update(livePC)and reads==before and livePC.calls==0,'Opening waits only for the current bounded poll deadline')
+ time=due+.00001;assert(capped:update(livePC)and livePC.move==3 and livePC.look==4)
+ before=reads
+ local newPC=controller(false,4,5);time=time+.001
+ assert(capped:update(newPC)and reads==before and livePC.move==2 and livePC.look==3 and newPC.move==5 and newPC.look==6,
+  'Fresh controller change is checked each frame even between file polls and never stacks old locks')
+ local freshPawn=newPC.Pawn;newPC.Pawn=nil;time=time+.001
+ assert(not capped:update(newPC)and reads==before and newPC.move==4 and newPC.look==5,
+  'Unpossession releases owned locks immediately instead of waiting for the next file sample')
+ newPC.Pawn=freshPawn;time=time+.001;assert(capped:update(newPC))
+ source.menu=false;source.seq=source.seq+1;due=lastRead+.05
+ time=due-.001;assert(capped:update(newPC)and newPC.move==5)
+ time=due+.00001;assert(not capped:update(newPC)and newPC.move==4 and newPC.look==5,
+  'A fresh closed sample balances the locks within fifty milliseconds')
+ source.menu=true;source.seq=source.seq+1;time=lastRead+.05001
+ assert(capped:update(newPC));local opened=time
+ time=opened+.249;assert(capped:update(newPC));before=reads
+ time=opened+.251
+ assert(not capped:update(newPC)and newPC.move==4 and newPC.look==5 and reads==before,
+  'Frozen-writer expiry releases on the per-frame250ms deadline even between file polls')
+ time=opened-1;assert(not capped:update(newPC),'Clock rollback cannot replay the cached open packet')
+ print('PASS capped menu opens/closes within50ms; same-frame owner/unpossession and stale/rollback safety remain immediate')
+end

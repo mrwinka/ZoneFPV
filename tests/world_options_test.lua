@@ -99,6 +99,28 @@ test('RC3 anchor follows XY below entry height and restores exact state',functio
     assert(mesh.bVisible and mesh.CastShadow and mesh.bCastHiddenShadow)
     anchor.restore(s)
 end)
+test('explicitly rejected NPC anchor movement retries the same destination instead of caching it',function()
+    local writes=0;local refused=true
+    local pawn={position={X=1,Y=2,Z=3},bHidden=false,bCanBeDamaged=true,collision=true}
+    function pawn:K2_GetActorLocation()return self.position end
+    function pawn:GetActorEnableCollision()return self.collision end
+    function pawn:SetActorHiddenInGame(v)self.bHidden=v end
+    function pawn:SetActorEnableCollision(v)self.collision=v end
+    function pawn:K2_SetActorLocation(position)
+        writes=writes+1
+        if refused then return false end
+        self.position=position;return true
+    end
+    local s={pawn=pawn};local target={X=1000,Y=2000,Z=3000}
+    anchor.update(s,true,target)
+    assert(writes==1 and s.npcAnchor.lastPosition==nil,'a rejected engine move is not a verified anchor position')
+    refused=false;anchor.update(s,true,target)
+    assert(writes==2 and pawn.position.X==1000 and pawn.position.Y==2000 and pawn.position.Z==3-5000,
+        'the same hovering target retries on the next allowed update')
+    anchor.update(s,true,target);assert(writes==2,'successful stationary anchor remains cached')
+    anchor.restore(s);assert(writes==3 and pawn.position.X==1 and pawn.position.Z==3)
+end)
+
 test('NPC anchor rollback restores flags even if return teleport fails',function()
     local pawn={bHidden=true,bCanBeDamaged=false,collision=false}
     function pawn:K2_SetActorLocation() error('injected teleport failure') end

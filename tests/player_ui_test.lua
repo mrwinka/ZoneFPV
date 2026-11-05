@@ -272,3 +272,133 @@ reads,writes=native:counts()
 assert(native.yaw==1200 and reads==0 and writes==0,
     'AltTab capture recovery must remain owned by the native viewport across flight restoration')
 print('PASS FPV/PDA/focus cursor ownership: no stale snapshot writes, delayed menu state safe, relative look turns 1200 degrees and native aiming limits preserved')
+
+;(function()
+    local identity=dofile('mod/Scripts/owner_context.lua').identity
+    local classes={}
+    for name,id in pairs({World=700,PC=701,HUD=702,Subtitle=703,Other=704})do
+        classes[name]={IsValid=function()return true end,GetAddress=function()return id end}
+    end
+    local function object(id,name,kind)
+        local value={id=id,name=name,class=classes[kind]}
+        function value:IsValid()return not self.invalid end
+        function value:GetAddress()return self.id end
+        function value:GetFName()return self.name end
+        function value:GetClass()return self.class end
+        return value
+    end
+    local function controller(id,name,ownerWorld)
+        local value=object(id,name,'PC');value.world=ownerWorld
+        function value:GetWorld()return self.world end
+        return value
+    end
+    local function view(id,name,kind,ownerWorld,owner,opacity,visibility)
+        local value=object(id,name,kind)
+        value.world,value.owner,value.opacity,value.visibility=ownerWorld,owner,opacity,visibility
+        value.sets=0
+        function value:GetWorld()return self.world end
+        function value:GetOwningPlayer()return self.owner end
+        function value:GetRenderOpacity()return self.opacity end
+        function value:GetVisibility()return self.visibility end
+        function value:SetRenderOpacity(v)self.sets=self.sets+1;self.opacity=v end
+        function value:SetVisibility(v)self.sets=self.sets+1;self.visibility=v end
+        return value
+    end
+    local function gameplay(initial)
+        local value={subtitles=initial,sets=0}
+        function value:AreSubtitlesEnabled()return self.subtitles end
+        function value:SetSubtitlesEnabled(v)self.sets=self.sets+1;self.subtitles=v end
+        return value
+    end
+    local function context(pc,ownerWorld)
+        return {pc=pc,world=ownerWorld,pcID=identity(pc),worldID=identity(ownerWorld)}
+    end
+    local function scalarsOnly(value)
+        if type(value)=='table'then
+            for key,item in pairs(value)do assert(type(key)=='string'or type(key)=='number');scalarsOnly(item)end
+        else assert(type(value)=='string'or type(value)=='number'or type(value)=='boolean','retired lease retained a native/function reference')end
+    end
+    local function copy(value)
+        if type(value)~='table'then return value end
+        local result={};for key,item in pairs(value)do result[key]=copy(item)end;return result
+    end
+    local oldWorld=object(800,'World_A','World');local oldPC=controller(801,'Player_A',oldWorld)
+    local oldHUD=view(802,'HUD_A','HUD',oldWorld,oldPC,.42,4)
+    local oldSubtitle=view(803,'Subtitles_A','Subtitle',oldWorld,nil,.73,0)
+    local foreignPC=controller(804,'OtherPlayer',oldWorld)
+    local foreignHUD=view(805,'HUD_Foreign','HUD',oldWorld,foreignPC,.92,3)
+    FindAllOf=function(name)
+        assert(name=='SubtitleView'or name=='PlayerGameHUDView')
+        return name=='SubtitleView'and {oldSubtitle}or {oldHUD,foreignHUD}
+    end
+    local oldGame=gameplay(true);local oldContext=context(oldPC,oldWorld)
+    local state={pc=oldPC,world=oldWorld,ownerContext=oldContext}
+    ui.update(state,300,oldGame,false)
+    assert(oldHUD.opacity==0 and oldSubtitle.opacity==0 and not oldGame.subtitles)
+    assert(foreignHUD.sets==0,'normal suppression must leave a different controller native HUD untouched')
+    local retired=state.playerUI;local trapped=0
+    local function poison(value)
+        for key,item in pairs(value)do if type(item)=='function'then value[key]=function()trapped=trapped+1;error('cached retired wrapper accessed: '..key)end end end
+    end
+    poison(oldHUD);poison(oldSubtitle);poison(oldWorld);poison(oldPC);poison(oldGame)
+    local lease=ui.abandon(state)
+    assert(lease and not state.playerUI and not retired.active and next(retired.widgets)==nil and #retired.pending==0 and trapped==0)
+    assert(#lease.widgets==2);scalarsOnly(lease)
+    local opaqueNotification=setmetatable({}, {__index=function()trapped=trapped+1;error('retired observer queried a new widget')end})
+    notifications['/Script/Stalker2.PlayerGameHUDView'](opaqueNotification)
+    assert(#retired.pending==0 and trapped==0,'retired construction observer must stay inert')
+    local freshWorld=object(800,'World_A','World');local freshPC=controller(801,'Player_A',freshWorld)
+    local freshHUD=view(802,'HUD_A','HUD',freshWorld,freshPC,0,1)
+    local freshSubtitle=view(803,'Subtitles_A','Subtitle',freshWorld,freshPC,0,1)
+    local freshContext=context(freshPC,freshWorld);local freshGame=gameplay(false)
+    local scans=0
+    FindAllOf=function(name)
+        scans=scans+1;assert(name=='SubtitleView'or name=='PlayerGameHUDView')
+        return name=='SubtitleView'and {freshSubtitle}or {freshHUD}
+    end
+    local originalLease=copy(lease)
+    assert(ui.restoreFresh(lease,freshContext,freshGame))
+    assert(freshHUD.opacity==.42 and freshHUD.visibility==4 and freshSubtitle.opacity==.73 and freshSubtitle.visibility==0)
+    assert(freshGame.subtitles and scans==2 and trapped==0,'fresh recovery must restore without touching any cached native wrapper')
+    assert(not ui.restoreFresh(lease,freshContext,freshGame)and scans==2,'a recovered lease must be consumed exactly once')
+    print('PASS scalar-only UI retirement deactivates observers; exact fresh same-PC/world wrappers restore HUD/subtitles without cached native calls')
+
+    for _,changed in ipairs({'pc','world'})do
+        local candidate=copy(originalLease);local other=copy(freshContext)
+        other[changed..'ID']='different '..changed
+        other.pc=opaqueNotification;other.world=opaqueNotification
+        FindAllOf=function()error('foreign epoch must not enumerate native objects')end
+        assert(not ui.restoreFresh(candidate,other,opaqueNotification)and candidate.consumed and trapped==0)
+    end
+    local reused=view(802,'HUD_Recycled','HUD',freshWorld,freshPC,0,1)
+    local wrongClass=view(802,'HUD_A','Other',freshWorld,freshPC,0,1)
+    local wrongWorld=view(802,'HUD_A','HUD',object(850,'OtherWorld','World'),freshPC,0,1)
+    local wrongOwner=view(802,'HUD_A','HUD',freshWorld,foreignPC,0,1)
+    for _,candidate in ipairs({reused,wrongClass,wrongWorld,wrongOwner})do
+        FindAllOf=function(name)return name=='PlayerGameHUDView'and {candidate}or {}end
+        assert(ui.restoreFresh(copy(originalLease),freshContext,gameplay(false)))
+        assert(candidate.sets==0,'reused/foreign widget must not receive a restoration setter')
+    end
+    FindAllOf=function()return {}end
+    assert(ui.restoreFresh(copy(originalLease),freshContext,gameplay(false)))
+    -- Later game writes supersede only their own held fields.
+    freshHUD.opacity=.91;freshHUD.visibility=1;freshHUD.sets=0
+    FindAllOf=function(name)return name=='PlayerGameHUDView'and {freshHUD}or {}end
+    assert(ui.restoreFresh(copy(originalLease),freshContext,gameplay(false)))
+    assert(freshHUD.opacity==.91 and freshHUD.visibility==4 and freshHUD.sets==1)
+    print('PASS foreign PC/world recovery is Lua-only discard; reused names/classes, foreign owners/worlds and missing widgets remain untouched; later game fields preserved')
+
+    local inspected=0;local many={}
+    for index=1,ui.MAX_FRESH_WIDGETS+1 do
+        many[index]=view(900+index,'Unrelated_'..index,'HUD',freshWorld,freshPC,0,1)
+        many[index].IsValid=function()inspected=inspected+1;return true end
+    end
+    freshHUD.opacity=0;freshHUD.visibility=1;freshHUD.sets=0
+    many[ui.MAX_FRESH_WIDGETS+1]=freshHUD
+    scans=0;FindAllOf=function(name)scans=scans+1;assert(name=='SubtitleView'or name=='PlayerGameHUDView');return many end
+    assert(ui.restoreFresh(copy(originalLease),freshContext,gameplay(false)))
+    assert(scans==2 and inspected==ui.MAX_FRESH_WIDGETS*2 and freshHUD.sets==0,
+        'fresh recovery must inspect at most 128 entries per known native class')
+    assert(trapped==0)
+    print('PASS fresh UI recovery performs exactly two narrow class lookups and caps actual widget identity checks at 256')
+end)()

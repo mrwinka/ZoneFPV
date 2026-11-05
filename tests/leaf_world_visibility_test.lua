@@ -1,11 +1,12 @@
 local M=dofile('mod/Scripts/leaf_world_visibility.lua')
 local rawOpen=io.open
 io.open=function()return {write=function()end,close=function()end}end
-local scans=0
+local scans,templateFinds=0,0
 local assets,lodFunction,lodArity={}
 StaticFindObject=function(path)
     if path=='/Script/Niagara.NiagaraComponent:SetPreviewLODDistance' then return lodFunction end
     assert(path:match('^/Game/_Stalker_2/VFX/'),'only fixed asset paths may be resolved')
+    templateFinds=templateFinds+1
     return assets[path]
 end
 local function object(t)
@@ -214,4 +215,42 @@ assert(lodWrites()==initial+6,'every supported native effect still follows camer
 M.restore(s)
 for _,effect in ipairs(effects)do assert(not effect.previewEnabled and effect.previewDistance==321)end
 print('PASS native particle LOD changes are spread across frames and all snapshots restore')
+do
+    s,c=setup();local observed=c('NS_Character_Crow')
+    local nativeClass=object({IsAnyClass=function()return true end})
+    nativeClass.GetFullName=function()return 'Object /Script/Niagara:NiagaraSystem'end
+    observed.asset.GetFullName=function()return 'Object /Game/_Stalker_2/VFX/Player/NS_Character_Crow:NS_Character_Crow'end
+    observed.asset.GetClass=function()return nativeClass end
+    list({observed});local before=templateFinds;M.start(s,'mock/',nil,0)
+    assert(#s.worldLeaves.entries==1 and not observed.scalability and observed.localPlayer)
+    print('OBSERVED generic world template fixed searches='..(templateFinds-before))
+    assert(templateFinds==before,'exact observed Object+colon template with native NiagaraSystem class needs no four fixed world template searches')
+    M.restore(s);assert(observed.scalability and not observed.localPlayer)
+end
+do
+    for _,kind in ipairs({'unknownLabel','foreignClass','notClass','unavailableClass'})do
+        s,c=setup();local observed=c('NS_Character_Crow')
+        local nativeClass=object({IsAnyClass=function()return kind~='notClass'end})
+        nativeClass.GetFullName=function()return kind=='foreignClass'and'Class /Script/Foreign.NiagaraSystem'or'Class /Script/Niagara.NiagaraSystem'end
+        observed.asset.GetFullName=function()return(kind=='unknownLabel'and'Unrecognized'or'Object')..' /Game/_Stalker_2/VFX/Player/NS_Character_Crow:NS_Character_Crow'end
+        observed.asset.GetClass=kind=='unavailableClass'and function()error('class unavailable')end or function()return nativeClass end
+        list({observed});local before=templateFinds;M.start(s,'mock/',nil,0)
+        assert(s.worldLeaves and #s.worldLeaves.entries==1 and templateFinds-before==4,
+            'unknown label/class retains exactly one bounded four-path lookup fallback: '..kind)
+        M.restore(s);assert(observed.scalability and not observed.localPlayer)
+    end
+    for _,changed in ipairs({'owner','world','asset'})do
+        s,c=setup();local observed=c('NS_Character_Crow')
+        local nativeClass=object({IsAnyClass=function()return true end})
+        observed.asset.GetFullName=function()return 'Object /Game/_Stalker_2/VFX/Player/NS_Character_Crow:NS_Character_Crow'end
+        observed.asset.GetClass=function()return nativeClass end
+        nativeClass.GetFullName=function()
+            observed[changed]=object();return 'Object /Script/Niagara:NiagaraSystem'
+        end
+        list({observed});M.start(s,'mock/',nil,0)
+        assert(not s.worldLeaves and observed.writes==0 and observed.forbiddenWrites==0,
+            'metadata callback cannot authorize writes after source backlink changes: '..changed)
+    end
+end
+print('PASS native world-template metadata saves searches; unknown class/label uses fixed lookup; fresh source/world/owner/asset closes before overrides')
 io.open=rawOpen

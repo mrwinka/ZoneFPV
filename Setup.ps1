@@ -1,4 +1,4 @@
-param([string]$GameRoot, [switch]$CheckOnly)
+﻿param([string]$GameRoot, [switch]$CheckOnly)
 $ErrorActionPreference='Stop'
 function Test-GameRoot([string]$Path){
     if([string]::IsNullOrWhiteSpace($Path)){return $false}
@@ -28,6 +28,8 @@ function Find-GameRoots {
     }
 }
 try {
+    . (Join-Path $PSScriptRoot 'Release-Payload.ps1')
+    $release=Get-ZoneFpvReleasePayload $PSScriptRoot
     if(!$GameRoot){$found=@(Find-GameRoots);if($found.Count -eq 1){$GameRoot=$found[0]}}
     if(!(Test-GameRoot $GameRoot)){
         if($CheckOnly){throw 'Game folder not found. Pass -GameRoot with the installation folder.'}
@@ -43,7 +45,8 @@ try {
     if(!(Test-Path -LiteralPath $runtime)){
         throw "Compatible UE4SS is required first. Follow DEPENDENCIES.md, then run Setup.cmd again. No game files were changed."
     }
-    if($CheckOnly){Write-Output "Ready: $GameRoot (UE4SS present; game-version compatibility still requires validation).";exit 0}
+    Assert-ZoneFpvRuntimeRequirements (Split-Path $runtime -Parent)
+    if($CheckOnly){Write-Output "Ready: $GameRoot (complete release hash-verified; UE4SS present; game-version compatibility still requires validation).";exit 0}
     & (Join-Path $PSScriptRoot 'Install-Mod.ps1') -GameRoot $GameRoot
     Write-Host 'Installed. Launch the game, load a save. F6: settings. F8: FPV. F9: reset.'
     Write-Host 'Existing profiles and OSD preferences were preserved.'

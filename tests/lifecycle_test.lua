@@ -9,7 +9,7 @@ local failSpawn,failView,spawned,destroyed,collisionTraces
 local paused,frozenTime,timeOffset,timeDilation
 local environmentLine,consoleValues
 local actionLine
-local telemetryLine
+local telemetryLine,performanceLine,inputReads
 local hitHandlers={}
 local controllerLookups
 local legacyNativeKeys={}
@@ -25,9 +25,31 @@ local function object(t)
     function t:GetFName()return self.name end
     return t
 end
+-- UE4SS public box wrappers are callable userdata carrying their reflected
+-- parameter metadata. Model that shape instead of bypassing qualification in
+-- the actual collision module. Fields match the qualified Engine API.
+local function reflectedBox(profile,query)
+    local fields={{'WorldContextObject','ObjectProperty'},{'Start','StructProperty','Vector'},
+        {'End','StructProperty','Vector'},{'HalfSize','StructProperty','Vector'},
+        {'Orientation','StructProperty','Rotator'},{profile and'ProfileName'or'TraceChannel',profile and'NameProperty'or'ByteProperty'},
+        {'bTraceComplex','BoolProperty'},{'ActorsToIgnore','ArrayProperty'},
+        {'DrawDebugType','ByteProperty'},{'OutHit','StructProperty','HitResult'},
+        {'bIgnoreSelf','BoolProperty'},{'TraceColor','StructProperty','LinearColor'},
+        {'TraceHitColor','StructProperty','LinearColor'},{'DrawTime','FloatProperty'},
+        {'ReturnValue','BoolProperty'}}
+    local function name(value)return {ToString=function()return value end}end
+    return setmetatable({ForEachProperty=function(_,callback)
+        for _,field in ipairs(fields)do
+            callback({GetFName=function()return name(field[1])end,
+                GetClass=function()return{GetFName=function()return name(field[2])end}end,
+                GetStruct=function()return{GetFName=function()return name(field[3])end}end,
+                GetInner=function()return{GetClass=function()return{GetFName=function()return name('ObjectProperty')end}end}end})
+        end
+    end},{__call=function(_,...)return query(...)end})
+end
 local function reset(options)
-    options=options or {};paused=false;timeOffset=0;timeDilation=1;environmentLine=nil;telemetryLine=nil;actionLine=options.actions
-    controllerLookups=0
+    options=options or {};paused=false;timeOffset=0;timeDilation=1;environmentLine=nil;telemetryLine=nil;performanceLine=nil;actionLine=options.actions
+    controllerLookups=0;inputReads=0
     local resourceLine,resourceSequence=nil,0
     package.loadlib=function(_,symbol)
         if symbol=='zonefpv_achievements_init'and options.achievementInit then
@@ -53,8 +75,11 @@ local function reset(options)
         return nil,'Fixture has no native engine'
     end
     hitHandlers={};RegisterHook=nil;UnregisterHook=nil
-    if options.nativeHits then
+    if options.nativeHits or options.pdaLifecycleFixture then
         RegisterHook=function(path,callback)
+            if path=='/Script/Engine.PlayerController:ClientRestart'and options.pdaLifecycleFixture then
+                options.pdaLifecycleFixture.restart=callback;return 3,4
+            end
             assert(path=='/Script/Stalker2.Obj:ReceiveDamage','optional endpoint unavailable in fixture')
             hitHandlers[path]=callback;return 1,2
         end
@@ -81,6 +106,23 @@ local function reset(options)
     function pawn:GetActorEnableCollision() return self.collision end
     function pawn:SetActorEnableCollision(v) self.collision=v end
     function pawn:SetActorHiddenInGame(v) self.bHidden=v end
+    if options.epochComponents then
+        local fixture=options.epochComponents
+        local capsule=object({mode=3,overlap=true,GetOwner=function()return pawn end,
+            GetCollisionEnabled=function(s)return s.mode end,
+            SetCollisionEnabled=function(s,v)s.mode=v end,
+            GetGenerateOverlapEvents=function(s)return s.overlap end,
+            SetGenerateOverlapEvents=function(s,v)s.overlap=v end})
+        local perception=object({registered=true,GetOwner=function()return pawn end,
+            UnregisterFromPerceptionSystem=function(s)
+                if fixture.failUnregister then error('unregister unavailable')end
+                s.registered=false
+            end,
+            RegisterWithPerceptionSystem=function(s)s.registered=true;s.registrations=(s.registrations or 0)+1 end})
+        pawn.CapsuleComponent=capsule
+        function pawn:GetComponentByClass()return perception end
+        fixture.capsule,fixture.perception=capsule,perception
+    end
     if options.reactionFixture then
         pawn.LastHitTimestampSeconds=0;pawn.hp=87
         function pawn:GetHP()return self.hp end
@@ -153,9 +195,19 @@ local function reset(options)
             end
             return false
         end,
-        GetConsoleVariableIntValue=function(_,name)return consoleValues[name]end,
+        GetConsoleVariableIntValue=function(_,name)
+            if name:lower():find('r.pso',1,true)==1 then
+                assert(options.onGameThread,'render diagnostics must read CVars on EngineTick')
+                if options.visionFixture then
+                    local fixture=options.visionFixture;fixture.renderReads=(fixture.renderReads or 0)+1
+                end
+                return consoleValues[name]or 0
+            end
+            return consoleValues[name]
+        end,
         GetConsoleVariableFloatValue=function(_,name)return consoleValues[name]or -1 end,
         ExecuteConsoleCommand=function(_,_,command)
+            assert(not command:lower():find('^r%.pso'),'sensor diagnostics must never alter global PSO settings')
             local name,value=command:match('^(%S+) (%d+)$')
             if consoleValues[name]~=nil then consoleValues[name]=tonumber(value)end
             assert(command~='XHideAllWidget' and command~='XShowAllWidget','FPV must not mutate global widget/view-manager state')
@@ -163,6 +215,17 @@ local function reset(options)
                 timeOffset=timeOffset+100;testClock=testClock+2;pc.view=pawn
             end
         end})
+    local function boxQuery(_,_,startPos,endPos,half,orientation,_,_,_,_,hit)
+        assert(startPos.X and endPos.X and half.X>0 and half.Y>0 and half.Z>0)
+        assert(type(orientation.Pitch)=='number'and type(orientation.Yaw)=='number'and type(orientation.Roll)=='number')
+        collisionTraces=collisionTraces+1
+        if options.weaponsFixture and options.weaponsFixture.hit then
+            hit.Time=.5;hit.Location={X=0,Y=0,Z=190};hit.Normal={X=0,Y=0,Z=1};return true
+        end
+        return false
+    end
+    system.BoxTraceSingle=reflectedBox(false,boxQuery)
+    system.BoxTraceSingleByProfile=reflectedBox(true,boxQuery)
     package.loaded.UEHelpers={GetPlayerController=function()controllerLookups=controllerLookups+1;return pc end,GetKismetSystemLibrary=function() return system end}
     StaticFindObject=function(name) return name:find('GameplayStatics') and gameplay or object() end
     local registrationAttempts={}
@@ -181,13 +244,30 @@ local function reset(options)
         loop=function()options.onGameThread=true;fn();options.onGameThread=false end
     end
     os.clock=function() return testClock end;os.time=function() return 100 end
+    local aircraftFrames={}
+    local function aircraftKey(path)
+        if path:match('aircraft%-profile%.txt$')then return'profile'end
+        if path:match('aircraft%-basics%.tmp$')then return'temp'end
+        if path:match('aircraft%-basics%.rollback$')then return'backup'end
+    end
+    local function aircraftRead(key)return key=='profile'and options.aircraftProfile or aircraftFrames[key]end
+    local function aircraftWrite(key,value)
+        if key=='profile'then options.aircraftProfile=value else aircraftFrames[key]=value end
+    end
     os.remove=function(path)
+        local key=aircraftKey(path);if key then aircraftWrite(key,nil);return true end
         if path:find('drone-features.',1,true)then featureFrames[path]=nil;return true end
         if path:find('native-achievements-check-status.txt',1,true)then options.achievementCheckStatus=nil;return true end
         if path:find('native-achievements-status.txt',1,true)then options.achievementReady=false;return true end
         return rawRemove(path)
     end
     os.rename=function(a,b)
+        local from,to=aircraftKey(a),aircraftKey(b)
+        if from and to then
+            local bytes=aircraftRead(from)
+            if bytes==nil or aircraftRead(to)~=nil then return nil,'File exists'end
+            aircraftWrite(to,bytes);aircraftWrite(from,nil);return true
+        end
         if a:find('drone-features.',1,true)then
             if featureFrames[a]==nil or featureFrames[b]~=nil then return nil,'File exists'end
             featureFrames[b],featureFrames[a]=featureFrames[a],nil
@@ -197,6 +277,23 @@ local function reset(options)
         return rawRename(a,b)
     end
     io.open=function(path,mode)
+        local aircraft=aircraftKey(path)
+        if aircraft then
+            if mode=='w'or mode=='wb'then
+                aircraftWrite(aircraft,'')
+                return{write=function(_,text)aircraftWrite(aircraft,aircraftRead(aircraft)..text);return true end,close=function()return true end}
+            end
+            local bytes=aircraftRead(aircraft);if bytes==nil then return nil,'missing',2 end
+            return {read=function()return bytes end,close=function()return true end}
+        end
+        if path:match('flight%-journal%-0[1-5]%.csv$')then
+            options.journalFiles=options.journalFiles or{}
+            local files=options.journalFiles;files[path]=''
+            options.journalOpens=(options.journalOpens or 0)+1
+            return {write=function(_,text)
+                files[path]=files[path]..text;options.journalWrites=(options.journalWrites or 0)+1;return true
+            end,flush=function()return true end,close=function()options.journalCloses=(options.journalCloses or 0)+1;return true end}
+        end
         if path:find('drone-features.',1,true)then
             if mode=='wb'then return {write=function(_,text)featureFrames[path]=text;return true end,close=function()return true end}end
             if featureFrames[path]then return {read=function()return featureFrames[path]end,close=function()return true end}end
@@ -282,8 +379,12 @@ local function reset(options)
                 return {read=function() return options[key] and '1' or '0' end,close=function() end}
             end
         end
-        if path:find('input.txt',1,true) then return {read=function() return line end,close=function() end} end
+        if path:find('input.txt',1,true) then inputReads=inputReads+1;return {read=function() return line end,close=function() end} end
         if path:find('audio.txt',1,true) then return {write=function(_,text) audioLine=text end,close=function() end} end
+        if path:find('performance.txt',1,true)then
+            performanceLine=''
+            return {write=function(_,text)performanceLine=performanceLine..text end,close=function()end}
+        end
         if path:find('telemetry.txt',1,true) or path:find('performance.txt',1,true)
             or path:find('particle-mirror.txt',1,true) or path:find('leaf-world.txt',1,true) then
             return {write=function() return true end,close=function() end}
@@ -292,6 +393,71 @@ local function reset(options)
     end
     line='1 1 100000 1 1 32767 32767 0 32767 0 0 0 1'
     local priorDofile=dofile
+    if options.epochFixture then
+        local fixture=options.epochFixture
+        dofile=function(path)
+            if path:match('[/\\]scan_overlay%.lua$')then return {new=function()
+                -- Model only the renderer's scalar lease/authority contract.
+                -- A parked root never queries the old controller/world.
+                local lease
+                local function retain(context)
+                    if not lease then
+                        lease={pcID=context.pcID,worldID=context.worldID}
+                        fixture.scanRoots=(fixture.scanRoots or 0)+1;fixture.scanRoot=true
+                    end
+                end
+                local function abandon(context,park)
+                    fixture.scanAbandons=(fixture.scanAbandons or 0)+1
+                    if park then
+                        assert(context==nil,'loading parks without native cleanup authority')
+                        fixture.scanParks=(fixture.scanParks or 0)+1;return
+                    end
+                    if lease and context then
+                        if context.pcID==lease.pcID and context.worldID==lease.worldID then
+                            fixture.scanDisposals=(fixture.scanDisposals or 0)+1
+                        else fixture.scanForeignAbandons=(fixture.scanForeignAbandons or 0)+1 end
+                    end
+                    lease=nil;fixture.scanRoot=false
+                end
+                return function(_,s,retire,context)
+                    if s then fixture.scans=(fixture.scans or 0)+1;retain(s.ownerContext)
+                    elseif retire then abandon(context,false)
+                    else fixture.scanHides=(fixture.scanHides or 0)+1 end
+                end,abandon,function(context)
+                    if not fixture.idlePrewarm then return false end
+                    retain(context);return true
+                end
+            end}end
+            if path:match('[/\\]vision%.lua$')then return {
+                needsTargets=function()return false end,
+                prewarm=function()fixture.prewarms=(fixture.prewarms or 0)+1;return true end,
+                clearPrewarm=function()end,
+                apply=function(s,mode)
+                    fixture.session=s;fixture.mode=mode
+                    s.vision={worldID=s.ownerContext.worldID}
+                    if fixture.nativeReceiver then
+                        local combat=s.combat;combat.feedbackActive=true
+                        combat.nativeReceiver={disarm=function()
+                            assert(not combat.feedbackActive,'native feedback must be inactive before disarming its scalar gate')
+                            fixture.nativeDisarms=(fixture.nativeDisarms or 0)+1
+                        end}
+                    end
+                    return true
+                end,
+                applied=function(s,mode)return fixture.session==s and fixture.mode==mode end,
+                update=function()fixture.visionUpdates=(fixture.visionUpdates or 0)+1 end,
+                restore=function(s)s.vision=nil;fixture.normalRestores=(fixture.normalRestores or 0)+1 end,
+                restoreTargets=function(s,current)
+                    if s.vision then
+                        assert(s.vision.worldID==current.worldID,'only fresh matching world authorizes parked NPC restoration')
+                        fixture.targetRestores=(fixture.targetRestores or 0)+1
+                    end
+                end,
+                abandon=function(s)if s then s.vision=nil end;fixture.abandons=(fixture.abandons or 0)+1 end,
+            }end
+            return priorDofile(path)
+        end
+    end
     if options.inspectPreferences then
         local original=priorDofile('mod/Scripts/pda_menu.lua')
         dofile=function(path)
@@ -300,6 +466,55 @@ local function reset(options)
                 return original.new(args)
             end}end
             return priorDofile(path)
+        end
+    end
+    if options.pdaLifecycleFixture then
+        local fixture=options.pdaLifecycleFixture
+        local savedDofile=dofile
+        dofile=function(path)
+            if path:match('[/\\]pda_menu%.lua$')then return {new=function()return {
+                invalidate=function(_,reason)
+                    assert(options.onGameThread and reason=='ClientRestart','PDA cache disposal runs on EngineTick')
+                    fixture.invalidations=(fixture.invalidations or 0)+1;fixture.cached=false
+                end,
+                update=function(_,now,controller)
+                    if fixture.expectInvalidation then
+                        assert(fixture.cached==false,'restart cache invalidation precedes any PDA native update')
+                        fixture.expectInvalidation=false
+                    end
+                    assert(controller==pc,'PDA receives the current local controller')
+                    fixture.cached=true;fixture.updates=(fixture.updates or 0)+1;return false
+                end,
+            }end}end
+            return savedDofile(path)
+        end
+    end
+    if options.doubleFixture then
+        local fixture=options.doubleFixture
+        local savedDofile=dofile
+        dofile=function(path)
+            if path:match('[/\\]player_double%.lua$')then return {
+                start=function(s)
+                    assert(s.pawn==pawn and s.world==world and not pawn.bHidden and pawn.position.Z==200,
+                        'The appearance snapshot must precede hiding or relocating the real player')
+                    assert(spawned==0,'Capture must run before camera/payload preparation can fail')
+                    fixture.starts=(fixture.starts or 0)+1;fixture.session=s
+                    return not fixture.unavailable
+                end,
+                update=function(s)
+                    assert(s==fixture.session,'Only the active FPV session owns the copy')
+                    fixture.updates=(fixture.updates or 0)+1
+                end,
+                restore=function(s)
+                    assert(s==fixture.session,'Rollback must clean the copy from the same entry')
+                    if fixture.expectHidden then
+                        assert(pawn.bHidden and pc.view==camera and movement.MovementMode==0,
+                            'Delete the copy before returning the real visible body/view/input')
+                    end
+                    fixture.restores=(fixture.restores or 0)+1
+                end,
+            }end
+            return savedDofile(path)
         end
     end
     if options.recoveryFixture then
@@ -332,11 +547,11 @@ local function reset(options)
         local fixture=options.visionFixture
         fixture.calls=0;fixture.progress=0;fixture.applies=0;fixture.events={};fixture.frames={};fixture.ready=false
         local mocked={needsTargets=function(mode)return mode==3 end,
-            clearPrewarm=function()fixture.ready=false;fixture.progress=0 end,
+            clearPrewarm=function()fixture.ready=false;fixture.progress=0;fixture.clears=(fixture.clears or 0)+1 end,
             prewarm=function(context,mode)
                 assert(context.world==world and context.camera==pawn.CameraComponent and mode==3)
                 fixture.calls=fixture.calls+1;fixture.frames[testClock]=(fixture.frames[testClock]or 0)+1
-                assert(fixture.frames[testClock]==1,'idle prewarm plus pending enter must use at most one batch per frame')
+                assert(fixture.frames[testClock]==1,'pending enter must use at most one batch per frame')
                 if not fixture.ready then
                     fixture.progress=fixture.progress+1
                     fixture.ready=fixture.progress>=(fixture.steps or 3)
@@ -350,7 +565,11 @@ local function reset(options)
                 session.camera.CameraComponent.visionApplied=true
                 return true
             end,
-            update=function()end,restore=function()end}
+            applied=function(session,mode)return fixture.session==session and fixture.lastMode==mode end,
+            update=function()end,restore=function()
+                if fixture.restoreDelay then testClock=testClock+fixture.restoreDelay end
+                return {restored=2,unrestored=0}
+            end}
         local savedDofile=dofile
         dofile=function(path)
             if path:match('[/\\]vision%.lua$')then return mocked end
@@ -462,6 +681,16 @@ local function restored()
     assert(hudRoot.opacity==.75 and hudRoot.visibility==0,'native HUD root snapshot not restored')
     assert(not paused and timeDilation==1 and not pc.bShouldPerformFullTickWhenPaused and not pc.PrimaryActorTick.bTickEvenWhenPaused,'world freeze leaked')
 end
+if rawget(_G,'ZONEFPV_LIFECYCLE_FIXTURE_ONLY')then
+    return {reset=reset,tick=tick,toggle=toggle,restored=restored,object=object,
+        state=function()return {pc=pc,pawn=pawn,camera=camera,world=world,movement=movement,hud=hudRoot,
+            spawned=spawned,destroyed=destroyed,traces=collisionTraces,telemetry=telemetryLine,keys=keys,clock=testClock}end,
+        input=function(value)line=value end,
+        advance=function(dt)testClock=testClock+dt;loop()end,
+        command=function(value)environmentLine=value;testClock=testClock+.11;loop()end,
+        replaceWorld=function()world=object();pc.Pawn=object()end,
+        cleanup=function()io.open,os.clock,os.time,package.loadlib,os.remove,os.rename=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove,rawRename end}
+end
 reset()
 for sequence=1,3001 do
     line=string.format('1 %d 100000 1 1 32767 32767 0 32767 0 0 0 %d',sequence,sequence)
@@ -493,9 +722,20 @@ line='1 5 100000 1 1 32767 32767 0 32767 0 0 0 5';tick()
 assert(camera.position.Z<focusHeight,'physics resumes on the next frame')
 toggle();restored()
 print('PASS focus loss holds FPV and resuming focus discards background time')
-reset();toggle();pc.Pawn=object();tick();restored();assert(destroyed==1)
-print('PASS pawn replacement tears down session')
-reset();toggle();pc.Pawn=object({address=pawn:GetAddress()});tick();assert(destroyed==0 and pc.view==camera);toggle();restored();assert(pc.view==pawn)
+reset();toggle()
+do
+    local oldCalls=0
+    for _,old in ipairs({pawn,movement,camera,hudRoot,world})do
+        for name,value in pairs(old)do
+            if type(value)=='function'then old[name]=function()oldCalls=oldCalls+1;error('retired native object read')end end
+        end
+    end
+    world=object();pc.Pawn=object();tick()
+    assert(oldCalls==0,'world/pawn turnover must precede any subsystem or saved native cleanup')
+    assert(destroyed==0,'an old camera cannot be destroyed through a recycled world handle')
+end
+print('PASS pawn/world replacement abandons cached native handles without querying them')
+reset();toggle();pc.Pawn=object({address=pawn:GetAddress(),name=pawn.name});tick();assert(destroyed==0 and pc.view==camera);toggle();restored();assert(pc.view==pawn)
 print('PASS a new wrapper for the same UObject keeps the flight and restores view')
 reset();toggle();line='';tick();assert(destroyed==0);testClock=testClock+0.3;tick();restored();assert(destroyed==1)
 print('PASS transient missing sample is tolerated but the freshness deadline still applies')
@@ -526,7 +766,7 @@ for i=2,102 do
     line=string.format('2 %d 100000 1 1 32767 32767 65535 32767 0 0 0 1 %d',i,i);tick()
 end
 assert(destroyed==0 and camera.position.Z==height,'menu must hold the camera without leaving FPV')
-line='2 103 100000 1 1 32767 32767 0 32767 0 0 0 0 103';tick()
+line='2 103 100000 1 1 32767 32767 0 32767 0 0 0 0 103';testClock=testClock+.051;tick()
 assert(destroyed==0 and camera.position.Z==height,'closing the menu discards its elapsed interval')
 line='2 104 100000 1 1 32767 32767 0 32767 0 0 0 0 104';tick()
 assert(destroyed==0 and camera.position.Z<height,'physics resumes on the following frame')
@@ -547,11 +787,13 @@ assert(not hud.bShowHUD and widgetsHidden and hideCalls>=2,'HUD regenerated by t
 toggle();restored()
 print('PASS regenerated native HUD is suppressed during flight and restores without global hide/show commands')
 io.open,os.clock,os.time=rawOpen,rawClock,rawTime
-reset();toggle();testClock=testClock+1.1
+reset();toggle();local stalledPosition={X=camera.position.X,Y=camera.position.Y,Z=camera.position.Z};testClock=testClock+1.1
 line='1 2 100000 1 1 32767 32767 0 32767 0 0 0 2';tick()
-assert(destroyed==1,'a long freeze must exit rather than rotate through a second of unobserved input')
+assert(destroyed==0 and camera.position.X==stalledPosition.X and camera.position.Y==stalledPosition.Y and camera.position.Z==stalledPosition.Z,
+ 'a fresh-input loading hitch must discard elapsed movement and retain the owned flight')
+line='1 3 100000 1 1 32767 32767 0 32767 0 0 0 3';tick();toggle()
 restored()
-print('PASS frame stall over one second restores character')
+print('PASS fresh-input frame stall discards elapsed movement, resumes flight and preserves ordinary exit')
 io.open,os.clock,os.time=rawOpen,rawClock,rawTime
 reset({freeze=true});toggle();assert(not paused and timeDilation==0.0001)
 local pausedHeight=camera.position.Z
@@ -575,7 +817,7 @@ environmentLine='100 weather Clearly';testClock=testClock+0.11;tick()
 assert(destroyed==0 and camera.position.Z==heldZ and pc.view==camera,'weather must retain position despite clock rebase/stall/view replacement')
 keys[Key.F9]();tick();assert(camera.position.Z==heldZ,'reset key must not reset flight while editing weather')
 toggle();assert(destroyed==0,'pilot key must be ignored while editing weather')
-line='2 3 100000 1 1 32767 32767 0 32767 0 0 0 0 3';tick()
+line='2 3 100000 1 1 32767 32767 0 32767 0 0 0 0 3';testClock=testClock+.051;tick()
 assert(destroyed==0,'ignored menu actions must not replay after closing the menu')
 toggle();restored()
 print('PASS weather-induced clock/view changes and menu actions preserve flight without replay')
@@ -592,7 +834,7 @@ for _=1,10 do tick() end
 assert(camera.transforms==heldTransforms,'held camera must not dirty its scene transform repeatedly')
 environmentLine='300 flight 2 45';testClock=testClock+0.11;tick()
 assert(camera.transforms==heldTransforms+1 and math.abs(camera.rotation.Pitch-45)<1e-8,'camera tilt edits must apply while the menu holds physics')
-line='2 3 100000 1 1 32767 32767 0 32767 0 0 0 0 3';tick();toggle();restored()
+line='2 3 100000 1 1 32767 32767 0 32767 0 0 0 0 3';testClock=testClock+.051;tick();toggle();restored()
 print('PASS camera writes follow motion/reset/tilt changes and held callbacks leave the transform alone')
 io.open,os.clock,os.time=rawOpen,rawClock,rawTime
 reset();environmentLine='400 weather Clearly';testClock=testClock+.11;tick()
@@ -604,7 +846,7 @@ line='2 3 100000 1 1 32767 32767 0 32767 0 0 0 1 3'
 environmentLine='401 weather Clearly';testClock=testClock+.11;tick()
 assert(consoleValues['r.Fog']==0 and consoleValues['r.VolumetricFog']==0 and consoleValues['r.LocalFogVolume']==0,
     'an explicit Clear command in flight must still remove fog')
-line='2 4 100000 1 1 32767 32767 0 32767 0 0 0 0 4';tick();toggle();restored()
+line='2 4 100000 1 1 32767 32767 0 32767 0 0 0 0 4';testClock=testClock+.051;tick();toggle();restored()
 assert(consoleValues['r.Fog']==1 and consoleValues['r.VolumetricFog']==1 and consoleValues['r.LocalFogVolume']==1)
 testClock=testClock+.61;line='2 5 100000 1 1 32767 32767 0 32767 0 0 0 0 5';toggle()
 assert(consoleValues['r.Fog']==1 and consoleValues['r.VolumetricFog']==1 and consoleValues['r.LocalFogVolume']==1,
@@ -691,14 +933,20 @@ toggle();restored();assert(not pawn.bCanBeDamaged,'God on applies after proxy te
 print('PASS God on during flight applies on return without leaking the entry damage flag')
 io.open,os.clock,os.time=rawOpen,rawClock,rawTime
 reset({freeze=true});toggle()
+local currentWorldAccessor=pc.GetWorld
 function pc:GetWorld()error('expired world accessor')end
-tick();restored();assert(destroyed==1)
-print('PASS a failed world accessor during teardown does not strand UI/input/visibility')
+tick();assert(destroyed==0 and pc.move==1 and pc.look==1,'unknown context cannot release old handles')
+pc.GetWorld=currentWorldAccessor;testClock=testClock+.1;tick()
+assert(pc.move==0 and pc.look==0 and not pawn.disabled and hud.bShowHUD and pc.view==pawn and movement.MovementMode==1 and timeDilation==1,
+    'a fresh same-owner resume releases exactly our parked counted/body/view/time leases')
+restored()
+testClock=testClock+.1;tick();assert(pc.move==0 and pc.look==0,'parked input leases release once')
+print('PASS unavailable world parks leases and fresh same-owner recovery restores counted input, body, HUD, view and world time once')
 io.open,os.clock,os.time=rawOpen,rawClock,rawTime
 reset();toggle()
 function pc:IsValid()error('expired wrapper')end
-tick();assert(movement.ticking and hud.bShowHUD and hudRoot.opacity==.75 and destroyed==1)
-print('PASS expired controller validity cannot abort independent teardown steps')
+tick();assert(destroyed==0 and not hud.bShowHUD,'unverifiable owner cannot authorize old camera/HUD writes')
+print('PASS expired controller validity prevents old native restoration')
 io.open,os.clock,os.time=rawOpen,rawClock,rawTime
 reset({noclip=true,reactionFixture=true,experiments='1 0 0 0 0 1 1 0 0 0'});toggle();tick()
 assert(destroyed==0 and collisionTraces==0 and pawn.position.Z==200,'noclip must bypass collision and keep body at entry despite saved reaction option')
@@ -755,40 +1003,60 @@ local function paletteTick(focused)
 end
 reset({visionFixture=prepared});toggle()
 assert(prepared.calls==1 and spawned==0 and destroyed==0 and pc.view==pawn and hideCalls==0)
+assert(prepared.renderReads==4,'one explicit entry reads exactly four render settings')
 restored()
 tick();assert(prepared.calls==2 and spawned==0 and pc.view==pawn and hideCalls==0);restored()
 tick() -- pending entry must bypass the 50 ms character-mode idle throttle
 assert(prepared.calls==3 and spawned==1 and pc.view==camera and pawn.disabled,
  string.format('cold entry calls=%d progress=%d ready=%s spawned=%d applies=%d',prepared.calls,prepared.progress,tostring(prepared.ready),spawned,prepared.applies))
 assert(prepared.events[1]=='apply' and prepared.events[2]=='view' and prepared.applies==1)
-toggle();restored();assert(prepared.ready and prepared.progress==3)
+assert(prepared.renderReads==4,'pending palette batches must not repeat native render diagnostics')
+toggle();restored();assert(prepared.ready and prepared.progress==3,'exit keeps exactly one completed palette for the unchanged player camera')
+local stoppedCalls,stoppedClears=prepared.calls,prepared.clears
+local stoppedReads=inputReads
+for _=1,1000 do tick()end
+assert(prepared.calls==stoppedCalls and prepared.clears==stoppedClears,'character mode must not prepare vision or repeatedly clear native leases')
+assert(prepared.renderReads==4,'idle and post-exit recovery must not repeat native render diagnostics')
+assert(inputReads-stoppedReads<=201,'character mode including recovery must not read the shared input file above 20Hz')
+assert(performanceLine:match('scheduler_gap_max_ms=') and performanceLine:match('last_vision_restore_ok=true')
+    and performanceLine:match('vision_cleanup_restored=2.000'),'post-exit report must retain cleanup and dispatch evidence')
 testClock=testClock+.61;line='1 2 100000 1 1 32767 32767 0 32767 0 0 0 2'
 toggle()
 assert(spawned==2 and pc.view==camera and prepared.applies==2 and prepared.progress==3,
- 'repeat flight must consume the prepared palette without waiting for another build')
+ 'repeat flight must reuse the prepared palette before changing the view')
 assert(prepared.events[3]=='apply' and prepared.events[4]=='view')
+assert(prepared.renderReads==8,'a fresh requested entry records its own baseline exactly once')
 toggle();restored()
+local built=prepared.progress
+paletteSequence=math.max(paletteSequence,2)
+for i=1,20 do
+    testClock=testClock+.61;paletteTick();toggle()
+    assert(spawned==i+2 and prepared.progress==built and prepared.ready,
+        string.format('reentries may not redraw/allocate: cycle=%d spawned=%d progress=%d ready=%s',i,spawned,prepared.progress,tostring(prepared.ready)))
+    toggle();restored()
+end
 io.open,os.clock,os.time,package.loadlib,os.remove=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove
-print('PASS palette adapter: once per frame, cold F8 stays unlocked until ready, apply precedes view and repeat flight reuses readiness')
+print('PASS palette adapter: one ready cache reused across20reentries, 1000 idle ticks do no palette work, cancelled partial requests release, cleanup diagnostics retained')
 
 local cancelled={steps=3}
 reset({visionFixture=cancelled});toggle();assert(spawned==0)
-toggle();assert(cancelled.progress==2 and spawned==0);restored()
+toggle();assert(cancelled.progress==0 and spawned==0);restored()
+local cancelledCalls=cancelled.calls
 paletteTick();paletteTick()
-assert(cancelled.ready and spawned==0 and cancelled.applies==0 and pc.view==pawn and hideCalls==0,
- 'second F8 must cancel pending entry even when its palette becomes ready later')
-toggle();assert(spawned==1 and pc.view==camera)
+assert(not cancelled.ready and cancelled.calls==cancelledCalls and spawned==0 and cancelled.applies==0 and pc.view==pawn and hideCalls==0,
+ 'second F8 must cancel pending entry and release its partial palette')
+toggle();paletteTick();paletteTick();assert(spawned==1 and pc.view==camera)
 toggle();restored()
 io.open,os.clock,os.time,package.loadlib,os.remove=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove
-print('PASS second F8 cancels pending entry without cancelling safe background preparation')
+print('PASS second F8 cancels pending entry and stops partial palette preparation')
 
 local unfocused={steps=3}
 reset({visionFixture=unfocused});toggle();assert(spawned==0)
 paletteTick(false);restored()
 paletteTick(true);paletteTick(true)
-assert(unfocused.ready and spawned==0 and unfocused.applies==0 and pc.view==pawn and hideCalls==0,
+assert(not unfocused.ready and unfocused.progress==0 and spawned==0 and unfocused.applies==0 and pc.view==pawn and hideCalls==0,
  'focus loss must cancel pending entry rather than entering automatically on refocus')
-toggle();assert(spawned==1 and pc.view==camera)
+toggle();paletteTick();paletteTick();assert(spawned==1 and pc.view==camera)
 toggle();restored()
 io.open,os.clock,os.time,package.loadlib,os.remove=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove
 print('PASS focus loss cancels pending entry; a fresh F8 is required after refocus')
@@ -1069,8 +1337,12 @@ local function binaryTick(menu,focused,advance,delay,connected)
         line=string.format('2 %d 100000 %d %d 32767 32767 0 32767 0 0 0 %d %d',
             binarySeq,connected==false and 0 or 1,focused and 1 or 0,menu and 1 or 0,binarySeq)
     end
+    -- Match the real producer: the owned menu carries only the existing
+    -- physical visual bit; external focus loss carries no held source.
+    local actionFocused=focused and not menu
+    local sourceHeld=actionFocused and binaryHeld or focused and menu and(binaryHeld & 128)or 0
     actionLine=string.format('4 %d 100000 %d 0 %d 0 0 0 %d 0 %d %d %d',
-        binarySeq,focused and 1 or 0,binaryPilots,binaryDown,binaryVision,binaryHeld,binarySeq)
+        binarySeq,actionFocused and 1 or 0,binaryPilots,binaryDown,binaryVision,sourceHeld,binarySeq)
     testClock=testClock+(delay or .061);tick()
 end
 tick();binaryPilots=1;binaryTick()
@@ -1083,7 +1355,14 @@ local applied=binary.applies;binaryTick();assert(binary.applies==applied,'held s
 binaryHeld=0;binaryTick()
 assert(binary.lastMode==0 and not binary.session.cameraDown,'release returns to forward camera and disables selected vision')
 binaryHeld=160;binaryTick();binaryTick(true)
-assert(binary.lastMode==0 and not binary.session.cameraDown,'menu opening releases held actions immediately')
+assert(binary.lastMode==3 and binary.session.visionEnabled and not binary.session.cameraDown,
+    'owned menu retains only the already-held vision level while camera action releases')
+binaryHeld=0;binaryTick(true)
+assert(binary.lastMode==0 and not binary.session.visionEnabled,'physical vision release inside menu is immediate')
+binaryHeld=160;binaryTick(true)
+assert(binary.lastMode==0 and not binary.session.cameraDown,'new presses inside menu cannot activate held actions')
+binaryTick()
+assert(binary.lastMode==0 and not binary.session.cameraDown,'closing the menu cannot replay its held new press')
 binaryHeld=0;binaryTick();binaryTick();binaryHeld=160;binaryTick()
 assert(binary.lastMode==3 and binary.session.cameraDown)
 binaryTick(false,false);assert(binary.lastMode==0 and not binary.session.cameraDown,'focus loss releases held actions')
@@ -1109,7 +1388,7 @@ binaryTick(false,true,true,.65);binaryTick();binaryPilots=2;binaryTick();assert(
 binaryTick(false,true,false,.30);binaryTick(false,true,false,.40);binaryTick(false,true,false,.40)
 restored();assert(destroyed==2,'fresh actions cannot extend axis wait beyond750ms')
 io.open,os.clock,os.time,package.loadlib,os.remove=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove
-print('PASS main v4 hold/toggle integration: camera/selected vision, telemetry, focus/menu/unbind release, persisted modes, frozen axis wait, zero-delta resume and bounded disconnect')
+print('PASS main v4 hold/toggle integration: camera/selected vision, owned-menu visual continuity/physical release/no new press, focus/unbind release, persisted modes, frozen axis wait, zero-delta resume and bounded disconnect')
 
 local heldLamp={}
 reset({flashlightFixture=heldLamp,actionModes='1 0 0 1',bindings='117 119 120 0 1001 0 0 0',
@@ -1342,3 +1621,121 @@ batteryTick();assert(pc.view==pawn,'empty battery ends FPV after its bounded eme
 restored()
 io.open,os.clock,os.time,package.loadlib,os.remove,os.rename=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove,rawRename
 print('PASS main battery integration: selected fresh pack, F9 preservation, pause/resume, validated settings and depleted fall exit')
+local double={}
+reset({doubleFixture=double});toggle()
+assert(double.starts==1 and double.updates and pc.view==camera)
+double.expectHidden=true;toggle();restored();assert(double.restores==1)
+local failedDouble={}
+reset({doubleFixture=failedDouble});failSpawn=true;toggle();restored()
+assert(failedDouble.starts==1 and failedDouble.restores==1 and pc.view==pawn,'Failed FPV entry must remove its launch copy')
+local missingDouble={unavailable=true}
+reset({doubleFixture=missingDouble});toggle();assert(pc.view==camera,'An unavailable cosmetic source must not block ordinary FPV')
+toggle();restored();assert(missingDouble.restores==1)
+io.open,os.clock,os.time,package.loadlib,os.remove,os.rename=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove,rawRename
+print('PASS player-copy orchestration: snapshot precedes hidden anchor, cleanup precedes body return, failed-entry rollback and nonfatal unsupported appearance')
+
+local pdaRestart={}
+reset({pdaLifecycleFixture=pdaRestart});tick()
+assert(type(pdaRestart.restart)=='function'and pdaRestart.updates==1)
+local beforeLookups=controllerLookups
+local poison=setmetatable({},{__index=function()error('ClientRestart hook must not access its native parameters')end})
+pdaRestart.expectInvalidation=true;pdaRestart.restart(poison,poison)
+assert(pdaRestart.invalidations==nil,'native callback cannot synchronously tear down UI')
+testClock=testClock+.1;tick()
+assert(pdaRestart.invalidations==1 and controllerLookups==beforeLookups+1,
+    'ClientRestart clears UI and local-controller caches before rediscovery/update')
+pdaRestart.expectInvalidation=true;pdaRestart.restart(poison,poison)
+testClock=testClock+.1;tick()
+assert(pdaRestart.invalidations==2,'the second restart clears the second PDA lifecycle too')
+io.open,os.clock,os.time,package.loadlib,os.remove,os.rename=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove,rawRename
+RegisterHook=nil;UnregisterHook=nil
+print('PASS ClientRestart main integration: deferred read-free hook, PDA invalidation before native update and controller rediscovery on repeated restarts')
+
+local epoch={nativeReceiver=true}
+reset({epochFixture=epoch});toggle()
+local survivingPawn=pawn
+local scansBefore,visionBefore=epoch.scans,epoch.visionUpdates
+pc.Pawn=nil;tick()
+assert(epoch.scans==scansBefore and epoch.visionUpdates==visionBefore and not epoch.targetRestores and not epoch.scanDisposals,
+    'an unknown pawn parks appearance/scanner without any subsystem update or native cleanup')
+assert(epoch.scanParks==1 and epoch.scanRoot and epoch.scanRoots==1,
+    'unknown possession parks exactly the existing private root without replacement')
+assert(epoch.nativeDisarms==1,'epoch retirement disarms the native combat scalar gate exactly once')
+pc.Pawn=survivingPawn;testClock=testClock+.1;tick()
+assert(epoch.targetRestores==1 and epoch.scanDisposals==1 and epoch.scanAbandons>=1,
+    'fresh same-PC/world resolves parked NPC appearance and private scanner viewport once')
+assert(not epoch.scanRoot and epoch.scanRoots==1,'qualified retirement releases the one parked root')
+assert(pc.move==0 and pc.look==0 and not pawn.disabled and hud.bShowHUD and pc.view==pawn and movement.MovementMode==1)
+restored()
+testClock=testClock+.1;tick()
+assert(epoch.targetRestores==1 and epoch.scanDisposals==1 and pc.move==0 and pc.look==0,'recovery is one-shot')
+io.open,os.clock,os.time,package.loadlib,os.remove,os.rename=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove,rawRename
+print('PASS transient unpossession parks NPC/scanner leases and restores same-owner controls/view once')
+
+local idleScanner,idleRestart={idlePrewarm=true},{}
+reset({epochFixture=idleScanner,pdaLifecycleFixture=idleRestart});tick()
+assert(idleScanner.scanRoot and idleScanner.scanRoots==1 and not idleScanner.scans,
+    'idle prelaunch can own one scanner root without an active FPV session')
+idleRestart.restart();testClock=testClock+.1;tick()
+assert(idleScanner.scanDisposals==1 and not idleScanner.scanRoot and idleScanner.scanRoots==1,
+    'same-owner idle ClientRestart retires its one prelaunched root exactly once')
+testClock=testClock+.1;tick()
+assert(idleScanner.scanDisposals==1 and idleScanner.scanRoots==2 and idleScanner.scanRoot,
+    'only a later admitted idle step may rebuild after qualified retirement')
+io.open,os.clock,os.time,package.loadlib,os.remove,os.rename=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove,rawRename
+RegisterHook=nil;UnregisterHook=nil
+print('PASS idle scanner prelaunch retires once on same-owner ClientRestart before a later rebuild')
+
+local replacementEpoch={}
+reset({epochFixture=replacementEpoch});toggle()
+replacementEpoch.session.visualGuard.cvars['r.Fog']=1;consoleValues['r.Fog']=0
+local originalPC=pc;local localPlayer=pc.Player
+local replacement={};for key,value in pairs(originalPC)do replacement[key]=value end
+replacement.address=nil;replacement.name=nil;replacement=object(replacement)
+replacement.move=0;replacement.look=0;replacement.view=pawn;replacement.Player=localPlayer
+localPlayer.PlayerController=replacement;pc=replacement
+local oldPCReads=0
+for key,value in pairs(originalPC)do
+    if type(value)=='function'then originalPC[key]=function()oldPCReads=oldPCReads+1;error('former PC accessed')end end
+end
+tick()
+assert(oldPCReads==0 and replacement.move==0 and replacement.look==0 and not pawn.disabled and movement.MovementMode==1,
+    'same-world new-PC recovery never reads/restores old PC or decrements the new PC counters')
+assert(not replacementEpoch.scanDisposals and replacementEpoch.scanForeignAbandons==1 and not replacementEpoch.scanRoot,
+    'a different fresh controller abandons the scalar lease without native cleanup of its old viewport')
+assert(consoleValues['r.Fog']==1,'owned fog scalar restoration uses the fresh controller/world')
+consoleValues['r.Fog']=7;testClock=testClock+.1;tick()
+assert(consoleValues['r.Fog']==7 and oldPCReads==0,'retained old-PC counter leases cannot replay already-restored world cvars')
+io.open,os.clock,os.time,package.loadlib,os.remove,os.rename=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove,rawRename
+print('PASS replacement PC uses fresh same-body recovery and preserves its independent counted input')
+
+reset();pc.move=2;pc.look=3;tick();externalMenuTick(true,true,false)
+assert(pc.move==3 and pc.look==4)
+local menuPawn=pawn;pc.Pawn=nil;externalMenuTick(true,false,false)
+assert(pc.move==3 and pc.look==4,'unknown possession must park external-menu counter ownership')
+pc.Pawn=menuPawn;externalMenuTick(false,true,false)
+assert(pc.move==2 and pc.look==3,'fresh surviving PC releases just the parked F6 increments')
+externalMenuTick(false,true,false)
+assert(pc.move==2 and pc.look==3,'native/cutscene counter increments survive and parked menu release is one-shot')
+io.open,os.clock,os.time,package.loadlib,os.remove,os.rename=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove,rawRename
+print('PASS same-PC transient possession recovers external-menu counters without releasing independent native locks')
+
+local components={}
+reset({epochComponents=components,reactionFixture=true,experiments='1 0 0 0 0 1 1 0 0 0'});toggle()
+assert(components.capsule.mode==1 and not components.capsule.overlap,'reaction/teleport guards must own the fixture capsule changes')
+local body=pawn;pc.Pawn=nil;tick();pc.Pawn=body;testClock=testClock+.1;tick()
+assert(components.capsule.mode==3 and components.capsule.overlap,'same-body recovery restores exact fresh capsule collision/overlap leases')
+restored()
+io.open,os.clock,os.time,package.loadlib,os.remove,os.rename=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove,rawRename
+components={};reset({epochComponents=components});toggle()
+assert(not components.perception.registered,'streaming anchor owns successful perception unregister')
+body=pawn;pc.Pawn=nil;tick();pc.Pawn=body;testClock=testClock+.1;tick()
+assert(components.perception.registered and components.perception.registrations==1,'restore only our exact fresh perception component once')
+testClock=testClock+.1;tick();assert(components.perception.registrations==1)
+io.open,os.clock,os.time,package.loadlib,os.remove,os.rename=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove,rawRename
+components={failUnregister=true};reset({epochComponents=components});toggle()
+assert(components.perception.registered)
+body=pawn;pc.Pawn=nil;tick();pc.Pawn=body;testClock=testClock+.1;tick()
+assert(not components.perception.registrations,'failed unregister must not create a later registration lease')
+io.open,os.clock,os.time,package.loadlib,os.remove,os.rename=rawOpen,rawClock,rawTime,rawLoadlib,rawRemove,rawRename
+print('PASS fresh same-body capsule/overlap recovery and success-owned perception re-registration, including failed-unregister rejection')

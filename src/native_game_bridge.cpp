@@ -14,17 +14,20 @@
 #include <cctype>
 #include <atomic>
 #include "third_party/minhook/include/MinHook.h"
+#include "native_game_identity.h"
 
 namespace {
 constexpr std::uint32_t gameTimestamp=0xcd15cbee;
 constexpr std::uint32_t gameImageSize=0x0b963000;
 constexpr std::uintptr_t receiveRva=0x650bee;
+NativeGameBuild combatBuild=NativeGameBuild::Legacy;
 constexpr std::uintptr_t actorCoreOffset=0x650;
 constexpr ULONGLONG leaseMilliseconds=1500;
 using Receive=void(__fastcall*)(void*,const void*,std::uint32_t);
 Receive originalReceive=nullptr;
 HMODULE bridgeModule=nullptr;
 INIT_ONCE initialized=INIT_ONCE_STATIC_INIT;
+INIT_ONCE rootInitialized=INIT_ONCE_STATIC_INIT;
 SRWLOCK stateLock=SRWLOCK_INIT;
 struct ObjectIdentity {
     std::uintptr_t vtable=0,klass=0;
@@ -67,6 +70,15 @@ struct VisualState {
 std::atomic<std::uint32_t> quickVisualCount{0};
 std::array<std::atomic<std::uintptr_t>,32> quickVisualMids{};
 bool metadataReady=false;
+INIT_ONCE metadataInitialized=INIT_ONCE_STATIC_INIT;
+struct MetadataByteProof {std::uintptr_t rva;const unsigned char* bytes;std::size_t size;};
+struct MetadataProfile {
+    NativeGameBuild build;
+    std::uintptr_t imageSize,relation,faction,parent,buckets,count;
+    const MetadataByteProof* proofs;std::size_t proofCount;
+};
+const MetadataProfile* metadataProfile=nullptr;
+std::uintptr_t metadataImage=0;
 using RelationLevel=int(__fastcall*)(std::uint64_t,std::uint64_t);
 using FactionName=std::uint64_t*(__fastcall*)(std::uint64_t*,std::uint64_t);
 struct FactionDesc {std::uint64_t key=0;unsigned char valid=0,padding[7]{};};
@@ -156,13 +168,13 @@ bool __fastcall scalarIndexHook(void* mid,std::int32_t index,float value) {
     return originalScalarIndex(mid,index,value);
 }
 
-bool attackSource(unsigned source) {
+bool attackSource(unsigned source,bool updated=false) {
     // Installed EDamageSource: direct damage; bullets/explosions; bites, cuts,
     // rams, knife/butt; heavy bullets/buckshot; mutant fire breath/poltergeist;
     // stealth kill. Physics, hunger, bleeding and environmental ticks do not
     // become drone attacks. Their body damage is still canceled while leased.
     return source==0 || (source>=2 && source<=12) || source==23 || source==24 ||
-        source==37 || (source>=40 && source<=43) || source==46;
+        source==37 || (source>=40 && source<=43) || source==46 || (updated && source==48);
 }
 
 void rememberIncomingAttacker(State& target,std::uint32_t guid) {
@@ -190,7 +202,7 @@ void __fastcall receiveHook(void* core,const void* payload,std::uint32_t flags) 
         std::memcpy(&amount,payload,sizeof(amount));
         const auto source=static_cast<const unsigned char*>(payload)[0x79];
         ++state.incoming; state.source=source;
-        if (std::isfinite(amount) && amount>0 && attackSource(source)) {
+        if (std::isfinite(amount) && amount>0 && attackSource(source,combatBuild==NativeGameBuild::Updated)) {
             std::uint32_t attacker=0xffffffffu;
             std::memcpy(&attacker,static_cast<const unsigned char*>(payload)+0x20,sizeof(attacker));
             rememberIncomingAttacker(state,attacker);
@@ -208,6 +220,71 @@ void __fastcall receiveHook(void* core,const void* payload,std::uint32_t flags) 
 
 bool bytesMatch(const unsigned char* image,std::uintptr_t rva,const unsigned char* bytes,std::size_t size) {
     return rva<=gameImageSize && size<=gameImageSize-rva && std::memcmp(image+rva,bytes,size)==0;
+}
+#include "native_gameplay_updated.h"
+
+// The metadata profile is independent of damage/visual detours. These exact
+// binocular consumers prove the core layout and selector/FName/parent ABI.
+constexpr unsigned char metadataLegacyRelation[]={0x56,0x57,0x48,0x83,0xec,0x38,0x48,0x8b,0x05,0x18,0x3a,0xb4,0x07,0x48,0x31,0xe0,0x48,0x89,0x44,0x24,0x30};
+constexpr unsigned char metadataLegacyFaction[]={0x56,0x57,0x53,0x48,0x81,0xec,0xc0,0x00,0x00,0x00,0x48,0x89,0xd7,0x48,0x89,0xce};
+constexpr unsigned char metadataLegacyParent[]={0x56,0x48,0x83,0xec,0x20,0x48,0x89,0xce,0x48,0x8b,0x12,0x48,0x8d,0x0d,0x18,0xa7,0x4a,0x04};
+constexpr unsigned char metadataLegacyCoreFaction[]={0x48,0x81,0xc6,0x20,0x01,0x00,0x00,0x48,0x8b,0x06};
+constexpr unsigned char metadataLegacyCoreGuid[]={0x8b,0x40,0x10,0x89,0x84,0x24,0x04,0x01,0x00,0x00};
+constexpr unsigned char metadataLegacyCoreRelation[]={0x48,0x8b,0x90,0x40,0x01,0x00,0x00};
+constexpr unsigned char metadataLegacyActorCore[]={0x48,0x8b,0x8e,0x50,0x06,0x00,0x00,0x48,0x89,0xfa,0x45,0x31,0xc0,0xe8,0x2d,0x02,0xd5,0xf9};
+constexpr MetadataByteProof metadataLegacyProofs[]={
+    {0x235809b,metadataLegacyRelation,sizeof(metadataLegacyRelation)},
+    {0xc5ec67,metadataLegacyFaction,sizeof(metadataLegacyFaction)},
+    {0x6b5b406,metadataLegacyParent,sizeof(metadataLegacyParent)},
+    {0x4d61b7,metadataLegacyCoreFaction,sizeof(metadataLegacyCoreFaction)},
+    {0x68757c0,metadataLegacyCoreGuid,sizeof(metadataLegacyCoreGuid)},
+    {0x6875844,metadataLegacyCoreRelation,sizeof(metadataLegacyCoreRelation)},
+    {0x69009af,metadataLegacyActorCore,sizeof(metadataLegacyActorCore)},
+};
+// Updated metadata proof arrays are kept adjacent to their selected profile.
+constexpr unsigned char metadataUpdatedRelation[]={0x56,0x57,0x48,0x83,0xec,0x38,0x48,0x8b,0x05,0x98,0x8a,0xd7,0x07,0x48,0x31,0xe0,0x48,0x89,0x44,0x24,0x30,0xe8,0xce,0x09,0x00,0x00,0x89,0xc6};
+constexpr unsigned char metadataUpdatedFaction[]={0x56,0x57,0x53,0x48,0x81,0xec,0xc0,0x00,0x00,0x00,0x48,0x89,0xd7,0x48,0x89,0xce,0x48,0x8b,0x05,0x02,0x22,0x2b,0x09,0x48,0x31,0xe0,0x48,0x89,0x84,0x24,0xb8,0x00,0x00,0x00};
+constexpr unsigned char metadataUpdatedParent[]={0x56,0x48,0x83,0xec,0x20,0x48,0x89,0xce,0x48,0x8b,0x12,0x48,0x8d,0x0d,0x06,0x15,0x50,0x04,0xe8,0xdf,0xf1,0x64,0xfc,0x48,0x85,0xc0,0x74,0x13,0x48,0x8b,0x40,0x30,0x48,0x85,0xc0,0x74,0x0a,0x48,0x8b,0x00,0x48,0x89,0x06,0xb0,0x01,0xeb,0x02,0x31,0xc0,0x88,0x46,0x08,0x48,0x89,0xf0,0x48,0x83,0xc4,0x20,0x5e,0xc3};
+constexpr unsigned char metadataUpdatedFactionGlobals[]={0x48,0x89,0xf8,0x31,0xd2,0x48,0xf7,0x35,0xd3,0xcf,0x51,0x0a,0x48,0x8b,0x0d,0xc4,0xcf,0x51,0x0a};
+constexpr unsigned char metadataUpdatedFactionOutput[]={0x48,0x89,0xc1,0x48,0x83,0xc1,0x80,0x74,0x25,0x48,0x8b,0x40,0x98,0x48,0x89,0x06};
+constexpr unsigned char metadataUpdatedActorCoreGuid[]={0x48,0x89,0xd9,0xe8,0x08,0x8c,0x88,0xfb,0x48,0x8b,0x80,0x50,0x06,0x00,0x00,0x48,0x89,0x44,0x24,0x30,0x8b,0x40,0x10,0x89,0x84,0x24,0x04,0x01,0x00,0x00};
+constexpr unsigned char metadataUpdatedCoreFaction[]={0x56,0x48,0x83,0xec,0x20,0x8b,0x41,0x10,0x3b,0x05,0x02,0xb1,0xb3,0x09,0x74,0x13,0x48,0x89,0xce,0x48,0x81,0xc6,0x20,0x01,0x00,0x00,0x48,0x8b,0x06,0x48,0x83,0xc4,0x20,0x5e,0xc3};
+constexpr unsigned char metadataUpdatedBinocularFaction[]={0x48,0x8b,0x4b,0x50,0xe8,0xeb,0x56,0x73,0xf9,0x4c,0x8d,0x7c,0x24,0x38,0x48,0x89,0xf9,0x4c,0x89,0xfa,0x49,0x89,0xc0,0xe8,0x56,0x01,0x00,0x00};
+constexpr unsigned char metadataUpdatedBinocularParents[]={0x4c,0x89,0xf1,0x4c,0x89,0xc2,0xe8,0xaf,0xdd,0xf6,0xf9,0x83,0x7c,0x24,0x38,0xff,0x74,0x0e,0x8b,0x87,0xe8,0x03,0x00,0x00,0x3b,0x87,0x14,0x04,0x00,0x00,0x75,0x27,0x4c,0x89,0xf9,0x48,0x89,0xda,0xe8,0xe0,0x98,0xe8,0xff,0x80,0x7c,0x24,0x30,0x00,0x0f,0x84,0xb5,0x00,0x00,0x00,0x4c,0x8b,0x44,0x24,0x28,0x4c,0x89,0x44,0x24,0x40,0xc6,0x44,0x24,0x48,0x01,0xeb,0xb9};
+constexpr unsigned char metadataUpdatedCoreRelation[]={0x48,0x8b,0x44,0x24,0x30,0x48,0x8b,0x90,0x40,0x01,0x00,0x00,0x48,0x8b,0x4c,0x24,0x40,0xe8,0x8c,0x9d,0x8e,0xfb,0x89,0xc5};
+constexpr unsigned char metadataUpdatedParentBuckets[]={0x48,0x89,0xf0,0x31,0xd2,0x48,0xf7,0xb7,0x08,0x00,0x10,0x00,0x48,0x8b,0x87,0x00,0x00,0x10,0x00,0x48,0x8d,0x14,0xd0};
+constexpr MetadataByteProof metadataUpdatedProofs[]={
+    {0x211101b,metadataUpdatedRelation,sizeof(metadataUpdatedRelation)},
+    {0xbd78a7,metadataUpdatedFaction,sizeof(metadataUpdatedFaction)},
+    {0x6af33f8,metadataUpdatedParent,sizeof(metadataUpdatedParent)},
+    {0xbd7939,metadataUpdatedFactionGlobals,sizeof(metadataUpdatedFactionGlobals)},
+    {0xbd7966,metadataUpdatedFactionOutput,sizeof(metadataUpdatedFactionOutput)},
+    {0x68271e6,metadataUpdatedActorCoreGuid,sizeof(metadataUpdatedActorCoreGuid)},
+    {0x39f030,metadataUpdatedCoreFaction,sizeof(metadataUpdatedCoreFaction)},
+    {0x6c6993c,metadataUpdatedBinocularFaction,sizeof(metadataUpdatedBinocularFaction)},
+    {0x6c69aed,metadataUpdatedBinocularParents,sizeof(metadataUpdatedBinocularParents)},
+    {0x6827279,metadataUpdatedCoreRelation,sizeof(metadataUpdatedCoreRelation)},
+    {0x3142680,metadataUpdatedParentBuckets,sizeof(metadataUpdatedParentBuckets)},
+};
+constexpr MetadataProfile metadataUpdatedProfile{NativeGameBuild::Updated,0xb954000,0x211101b,0xbd78a7,0x6af33f8,
+    0xb0f4910,0xb0f4918,metadataUpdatedProofs,std::size(metadataUpdatedProofs)};
+constexpr MetadataProfile metadataLegacyProfile{NativeGameBuild::Legacy,0xb963000,0x235809b,0xc5ec67,0x6b5b406,
+    0xb105b30,0xb105b38,metadataLegacyProofs,std::size(metadataLegacyProofs)};
+
+const MetadataProfile* metadataProfileForImage(const unsigned char* image,NativeGameBuild build) {
+    const auto* profile=build==NativeGameBuild::Legacy?&metadataLegacyProfile:
+        build==NativeGameBuild::Updated?&metadataUpdatedProfile:nullptr;
+    if (!profile || nativeGameBuildHeaders(image)!=build ||
+        profile->buckets>profile->imageSize-sizeof(std::uintptr_t) ||
+        profile->count>profile->imageSize-sizeof(std::uint64_t)) return nullptr;
+    __try {
+        for (std::size_t i=0;i<profile->proofCount;++i) {
+            const auto& proof=profile->proofs[i];
+            if (proof.rva>profile->imageSize || proof.size>profile->imageSize-proof.rva ||
+                std::memcmp(image+proof.rva,proof.bytes,proof.size)!=0) return nullptr;
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER) {return nullptr;}
+    return profile;
 }
 
 bool verifiedImageHeaders(const unsigned char* image) {
@@ -229,6 +306,8 @@ bool verifiedImageIdentity(HMODULE game) {
     return verifiedImageHeaders(image);
 }
 bool verifiedProfile(HMODULE game) {
+    if (nativeGameBuild(game)==NativeGameBuild::Updated)
+        return gameplayUpdated::combat(reinterpret_cast<const unsigned char*>(game));
     if (!verifiedImageIdentity(game)) return false;
     const auto image=reinterpret_cast<const unsigned char*>(game);
     constexpr unsigned char prologue[]={0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x55,0x53,0x48,0x81,0xec,0x78,0x02,0x00,0x00,0x44,0x0f,0x29,0xac,0x24,0x60,0x02,0x00,0x00,0x44,0x0f,0x29,0xa4};
@@ -276,18 +355,39 @@ bool ensureMinHookInitialized() {
     const auto status=MH_Initialize();
     return status==MH_OK || status==MH_ERROR_ALREADY_INITIALIZED;
 }
-BOOL CALLBACK initialize(PINIT_ONCE,void*,void**) {
+BOOL CALLBACK initializeRoot(PINIT_ONCE,void*,void**) {
     wchar_t filename[32768]{};
     const auto size=GetModuleFileNameW(bridgeModule,filename,32768);
-    if (!size || size>=32768) {state.error=1;return TRUE;}
-    root.assign(filename,size);
-    const auto slash=root.find_last_of(L"\\/");
-    if (slash==std::wstring::npos) {state.error=1;return TRUE;}
-    root.resize(slash+1);
+    if (!size || size>=32768) return TRUE;
+    std::wstring directory(filename,size);
+    const auto slash=directory.find_last_of(L"\\/");
+    if (slash==std::wstring::npos) return TRUE;
+    directory.resize(slash+1);root=std::move(directory);
+    return TRUE;
+}
+BOOL CALLBACK initializeMetadata(PINIT_ONCE,void*,void**) {
+    InitOnceExecuteOnce(&rootInitialized,initializeRoot,nullptr,nullptr);
+    if (root.empty()) return TRUE;
+    const auto game=GetModuleHandleW(nullptr);
+    const auto image=reinterpret_cast<const unsigned char*>(game);
+    const auto* profile=metadataProfileForImage(image,nativeGameBuild(game));
+    if (!profile) return TRUE;
+    metadataProfile=profile;metadataImage=reinterpret_cast<std::uintptr_t>(game);
+    relationLevel=reinterpret_cast<RelationLevel>(metadataImage+profile->relation);
+    factionName=reinterpret_cast<FactionName>(metadataImage+profile->faction);
+    factionParent=reinterpret_cast<FactionParent>(metadataImage+profile->parent);
+    metadataReady=true;
+    return TRUE;
+}
+BOOL CALLBACK initialize(PINIT_ONCE,void*,void**) {
+    InitOnceExecuteOnce(&rootInitialized,initializeRoot,nullptr,nullptr);
+    if (root.empty()) {state.error=1;return TRUE;}
     const auto game=GetModuleHandleW(nullptr);
     if (!verifiedProfile(game)) {state.error=2;visualState.error=2;return TRUE;}
     if (!ensureMinHookInitialized()) {state.error=3;return TRUE;}
-    auto target=reinterpret_cast<unsigned char*>(game)+receiveRva;
+    combatBuild=nativeGameBuild(game);
+    const auto selectedReceive=combatBuild==NativeGameBuild::Updated?gameplayUpdated::receive:receiveRva;
+    auto target=reinterpret_cast<unsigned char*>(game)+selectedReceive;
     if (MH_CreateHook(target,reinterpret_cast<void*>(&receiveHook),reinterpret_cast<void**>(&originalReceive))!=MH_OK) {state.error=4;return TRUE;}
     // Keep the detour code resident even if UE4SS hot-reloads the Lua mod.
     HMODULE pinned=nullptr;
@@ -295,18 +395,7 @@ BOOL CALLBACK initialize(PINIT_ONCE,void*,void**) {
         reinterpret_cast<const wchar_t*>(&receiveHook),&pinned)) {MH_RemoveHook(target);state.error=5;return TRUE;}
     if (MH_EnableHook(target)!=MH_OK) {MH_RemoveHook(target);state.error=6;return TRUE;}
     state.ready=true;
-    constexpr unsigned char relationPrologue[]={0x56,0x57,0x48,0x83,0xec,0x38,0x48,0x8b,0x05,0x18,0x3a,0xb4,0x07,0x48,0x31,0xe0,0x48,0x89,0x44,0x24,0x30};
-    constexpr unsigned char factionPrologue[]={0x56,0x57,0x53,0x48,0x81,0xec,0xc0,0x00,0x00,0x00,0x48,0x89,0xd7,0x48,0x89,0xce};
-    constexpr unsigned char parentPrologue[]={0x56,0x48,0x83,0xec,0x20,0x48,0x89,0xce,0x48,0x8b,0x12,0x48,0x8d,0x0d,0x18,0xa7,0x4a,0x04};
     const auto image=reinterpret_cast<unsigned char*>(game);
-    metadataReady=bytesMatch(image,0x235809b,relationPrologue,sizeof(relationPrologue)) &&
-        bytesMatch(image,0xc5ec67,factionPrologue,sizeof(factionPrologue)) &&
-        bytesMatch(image,0x6b5b406,parentPrologue,sizeof(parentPrologue));
-    if (metadataReady) {
-        relationLevel=reinterpret_cast<RelationLevel>(image+0x235809b);
-        factionName=reinterpret_cast<FactionName>(image+0xc5ec67);
-        factionParent=reinterpret_cast<FactionParent>(image+0x6b5b406);
-    }
     constexpr unsigned char scalarPrologue[]={0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x55,0x53,0x48,0x81,0xec,0xd8,0x00,0x00,0x00,0x0f,0x29,0xb4,0x24,0xc0,0x00,0x00,0x00,0x0f,0x28,0xf2,0x48,0x89};
     auto scalarTarget=reinterpret_cast<unsigned char*>(game)+scalarRva;
     if (!bytesMatch(reinterpret_cast<const unsigned char*>(game),scalarRva,scalarPrologue,sizeof(scalarPrologue))) {visualState.error=2;return TRUE;}
@@ -342,9 +431,9 @@ struct CoreInfo {
     ObjectIdentity identity;
 };
 bool coreInfo(std::uintptr_t actor,CoreInfo& info) {
+    if (!metadataProfile || !metadataImage) return false;
     if (!objectIdentity(actor,info.identity) || !readCore(actor,info.core)) return false;
-    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-    if (info.identity.vtable<base || info.identity.vtable>=base+gameImageSize) return false;
+    if (info.identity.vtable<metadataImage || info.identity.vtable-metadataImage>=metadataProfile->imageSize) return false;
     __try {
         info.guid=*reinterpret_cast<const std::uint32_t*>(info.core+0x10);
         info.faction=*reinterpret_cast<const std::uint64_t*>(info.core+0x120);
@@ -353,10 +442,10 @@ bool coreInfo(std::uintptr_t actor,CoreInfo& info) {
     return info.guid<0xfffffff0u;
 }
 bool factionMapReady() {
-    const auto image=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    if (!metadataProfile || !metadataImage) return false;
     __try {
-        const auto buckets=*reinterpret_cast<const std::uintptr_t*>(image+0xb105b30);
-        const auto count=*reinterpret_cast<const std::uint32_t*>(image+0xb105b38);
+        const auto buckets=*reinterpret_cast<const std::uintptr_t*>(metadataImage+metadataProfile->buckets);
+        const auto count=*reinterpret_cast<const std::uint64_t*>(metadataImage+metadataProfile->count);
         if (buckets<0x10000 || count==0 || count>0x100000) return false;
         volatile auto first=*reinterpret_cast<const unsigned char*>(buckets);
         (void)first;
@@ -516,6 +605,8 @@ extern "C" __declspec(dllexport) int zonefpv_visual_disarm(void*) {
     visualReport();return 0;
 }
 extern "C" __declspec(dllexport) int zonefpv_metadata_query(void*) {
+    InitOnceExecuteOnce(&metadataInitialized,initializeMetadata,nullptr,nullptr);
+    if (root.empty()) return 0;
     const auto request=root+L"native-metadata-control.txt";
     FILE* input=nullptr;
     unsigned long long token=0,pawn=0;
@@ -539,7 +630,7 @@ extern "C" __declspec(dllexport) int zonefpv_metadata_query(void*) {
     unsigned error=metadataReady?0u:2u;
     CoreInfo player;
     if (!parsed) {error=7;count=0;}
-    else if (!coreInfo(static_cast<std::uintptr_t>(pawn),player)) error=8;
+    else if (!error && !coreInfo(static_cast<std::uintptr_t>(pawn),player)) error=8;
     if (!error) for (unsigned i=0;i<count;++i) queryMetadata(player,rows[i].actor,rows[i]);
     CoreInfo stillPlayer;
     if (!error && (!coreInfo(static_cast<std::uintptr_t>(pawn),stillPlayer) || player.core!=stillPlayer.core ||

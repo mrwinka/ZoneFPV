@@ -19,6 +19,7 @@ end
 function methods:SetFont(value)self.Font=copy(value);self.writes=(self.writes or 0)+1 end
 function methods:SetColorAndOpacity(value)self.ColorAndOpacity=copy(value);self.writes=(self.writes or 0)+1 end
 function methods:SetBackgroundColor(value)self.background=copy(value);self.writes=(self.writes or 0)+1 end
+function methods:SetForegroundColor(value)self.foreground=copy(value);self.writes=(self.writes or 0)+1 end
 function methods:SetBrushColor(value)self.BrushColor=copy(value);self.writes=(self.writes or 0)+1 end
 function methods:SetBrush(value)self.Brush=copy(value);self.writes=(self.writes or 0)+1 end
 local wholeStyleCalls=0
@@ -91,6 +92,29 @@ assert(button.ColorAndOpacity.B==1,'Button must not multiply the final child tex
 assert(theme:button(button,false,true)and button.background.A==0)
 for _,state in ipairs({'Normal','Hovered','Pressed','Disabled'})do assert(button.WidgetStyle[state].DrawAs==0)end
 assert(wholeStyleCalls==0,'No whole FButtonStyle parameter may reach a UFunction')
+do
+ local input=obj('OwnEditable');input.WidgetStyle={ForegroundColor={},Font={FontObject=obj('OwnDefaultFont'),Size=12},
+  BackgroundImageNormal={DrawAs=1,ResourceObject=obj('OwnNormal')},BackgroundImageHovered={DrawAs=1},
+  BackgroundImageFocused={DrawAs=1},BackgroundImageReadOnly={DrawAs=1},Padding={Left=7},FutureStyleField={Keep=true}}
+ local ownStyle,ownFont=input.WidgetStyle,input.WidgetStyle.Font
+ assert(theme:editable(input)and input.WidgetStyle==ownStyle and input.WidgetStyle.Font==ownFont)
+ assert(input.background==nil and input.foreground.R==theme.colors.text.R and input.WidgetStyle.BackgroundColor.SpecifiedColor.R==1,
+  'Background uses the owned style, without a nonexistent UEditableTextBox SetBackgroundColor call')
+ assert(ownFont.Size==14 and ownFont.FontObject==bodyFont.FontObject and bodyFont.Size==16)
+ for _,state in ipairs({'Normal','Hovered','Focused','ReadOnly'})do
+  local brush=input.WidgetStyle['BackgroundImage'..state]
+  assert(brush.TintColor.SpecifiedColor.R==theme.colors.row.R and brush.DrawAs==1)
+ end
+ assert(ownStyle.Padding.Left==7 and ownStyle.FutureStyleField.Keep and ownStyle.BackgroundImageNormal.ResourceObject.name=='OwnNormal')
+ assert(wholeStyleCalls==0,'Editable inputs must not marshal a full style through the fixed-size native bridge')
+ local current=obj('OwnCurrentEditable');current.WidgetStyle=copy(ownStyle)
+ current.WidgetStyle.TextStyle={Font=current.WidgetStyle.Font};current.WidgetStyle.Font=nil
+ current.WidgetStyle.FocusedForegroundColor={};current.WidgetStyle.ReadOnlyForegroundColor={}
+ assert(theme:editable(current)and current.WidgetStyle.TextStyle.Font.Size==14
+  and current.WidgetStyle.FocusedForegroundColor.SpecifiedColor.R==theme.colors.text.R
+  and current.WidgetStyle.ReadOnlyForegroundColor.SpecifiedColor.R==theme.colors.text.R)
+ print('PASS owned dark editable inputs preserve complete native style/font sources and use only small setters')
+end
 local backing=obj('OwnBacking');assert(theme:page(backing));assert(backing.Brush.ResourceObject==background.Brush.ResourceObject)
 assert(backing.BrushColor.R==1 and backing.BrushColor.G==1 and backing.BrushColor.B==1,'An existing authored dark texture must retain neutral modulation')
 assert(backing.Brush.TintColor.SpecifiedColor.R==1 and background.Brush.TintColor.SpecifiedColor.R==.35,'Normalize only our copied brush tint; borrowed native brush remains unchanged')

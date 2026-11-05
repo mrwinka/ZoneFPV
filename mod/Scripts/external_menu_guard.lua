@@ -15,27 +15,42 @@ local function same(a,b)
     local ok,value=pcall(function()return a:GetAddress()==b:GetAddress()end)
     return ok and value
 end
-function M.new(read,parse,clock,epoch)
-    local owner,world,pawn,move,look,sequence,changedAt,live
+function M.new(read,parse,clock,epoch,identity)
+    local owner,world,pawn,move,look,sequence,changedAt,live,ownerID
+    local packet,nextPoll,lastPoll
     local function release()
         if valid(owner)then
             if move then pcall(function()owner:SetIgnoreMoveInput(false)end)end
             if look then pcall(function()owner:SetIgnoreLookInput(false)end)end
         end
         owner,world,pawn,move,look=nil,nil,nil,false,false
+        ownerID=nil
     end
     local api={restore=release}
+    function api:abandon()
+        -- A former local controller no longer grants lock-release authority.
+        -- Do not invoke release() while world/possession is changing.
+        local lease=ownerID and {pcID=ownerID,move=move and 1 or 0,look=look and 1 or 0}or nil
+        owner,world,pawn,move,look=nil,nil,nil,false,false
+        ownerID=nil
+        sequence,changedAt,live=nil,nil,false
+        packet,nextPoll,lastPoll=nil,nil,nil
+        return lease
+    end
     function api:update(controller)
         local now=clock()
-        local ok,line=pcall(read)
-        local p=ok and parse(line) or nil
-        if p and sequence~=p.seq then
-            -- One preserved snapshot is not proof of a live helper. A writer
-            -- restart establishes a new baseline instead of inheriting its
-            -- predecessor's open-menu state during game loading.
-            live=sequence~=nil and p.seq>sequence
-            sequence=p.seq;changedAt=now
+        if not nextPoll or now>=nextPoll or now<lastPoll then
+            local ok,line=pcall(read)
+            packet=ok and parse(line)or nil
+            lastPoll=now;nextPoll=now+.05 -- Menu-file observation is capped at 20 Hz.
+            if packet and sequence~=packet.seq then
+                -- One preserved snapshot is not proof of a live helper. A
+                -- restart primes before inheriting its saved open-menu bit.
+                live=sequence~=nil and packet.seq>sequence
+                sequence=packet.seq;changedAt=now
+            end
         end
+        local p=packet
         local fresh=p and changedAt and now>=changedAt and now-changedAt<=.25 and
             math.abs(epoch()-p.time/1000)<=2
         if not fresh then sequence,changedAt,live=nil,nil,false end
@@ -51,6 +66,7 @@ function M.new(read,parse,clock,epoch)
         -- Loading and unpossessed controllers must retain native input state.
         if not open or not valid(controller) or not valid(currentWorld) or not valid(currentPawn)then return false end
         if not owner then
+            if identity then ownerID=identity(controller);if not ownerID then return false end end
             owner,world,pawn=controller,currentWorld,currentPawn
             move=pcall(function()controller:SetIgnoreMoveInput(true)end)
             look=pcall(function()controller:SetIgnoreLookInput(true)end)

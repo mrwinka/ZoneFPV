@@ -3,12 +3,31 @@
 -- to their camera component. The hidden pawn is never moved
 -- or made visible here, and only our disposable components receive setters.
 local M={}
+-- Non-swept reflected setters still marshal OutHit in installed UE4SS.
+-- Keep only empty reusable carriers, including after native errors/reentry;
+-- this bounds payload graphs while the engine's integer refs remain separate.
+local transformNoSweep=(function()
+    local depth,outputs=0,{}
+    local function clear(out)for key in next,out do rawset(out,key,nil)end end
+    return function(component,method,value)
+        depth=depth+1
+        local out=outputs[depth];if not out then out={};outputs[depth]=out end
+        clear(out)
+        local ok,result=pcall(function()return component[method](component,value,false,out,true)end)
+        clear(out);depth=depth-1
+        if not ok then error(result,0)end
+        return result
+    end
+end)()
 local allowed={}
 for _,name in ipairs({'NS_Dyn_Rain_Weather','NS_Dyn_Lightning_Weather','NS_Dyn_Lightning_2_Weather','NS_Dyn_Storm_Weather'}) do
     allowed['/Game/_Stalker_2/VFX/Environment/Rain/Niagara/'..name..'.'..name]=true
 end
 local leafPath='/Game/_Stalker_2/VFX/Player/NS_Leaves_Player.NS_Leaves_Player'
 allowed[leafPath]=true
+local canonicalPaths={};for path in pairs(allowed)do
+    canonicalPaths[path:lower()]=path;canonicalPaths[path:gsub('%.([^%.]+)$',':%1'):lower()]=path
+end
 local function read(o,k) local ok,v=pcall(function()return o[k]end);if ok then return v end;return nil end
 local function invoke(o,k,...)
     return o[k](o,...)
@@ -20,6 +39,28 @@ local function call(o,k,...)
 end
 local function valid(o) return call(o,'IsValid')==true end
 local function address(o) return valid(o) and call(o,'GetAddress') or nil end
+local function templatePath(asset)
+    -- The template comes from GetAsset on the fresh exact pawn-owned source.
+    -- It is metadata, not a live particle provider/outer-chain search. Reading
+    -- its one full name avoids global failed searches for the other four
+    -- weather paths every time a new flight begins.
+    local full=call(asset,'GetFullName')
+    if type(full)~='string'then return nil end -- older wrapper: bounded fixed lookup compatibility
+    if #full>1024 then return false end
+    local label,path=full:match('^(%S+) (/.+)$')
+    if label~='NiagaraSystem'and label~='Object'then return nil end
+    local canonical=path and canonicalPaths[path:lower()]
+    if not canonical then return false end
+    -- Shipping wrappers can report Object and a colon separator. The label
+    -- alone grants no authority: prove the actual exact native asset class.
+    -- Unknown/subclass metadata retains the existing exact lookup fallback.
+    local class=call(asset,'GetClass')
+    if not valid(class)or call(class,'IsAnyClass')~=true then return nil end
+    local classPath=call(class,'GetFullName')
+    classPath=type(classPath)=='string'and(classPath:match('^%S+ (/.+)$')or classPath)
+    if classPath~='/Script/Niagara.NiagaraSystem'and classPath~='/Script/Niagara:NiagaraSystem'then return nil end
+    return canonical
+end
 local function assets(g,resolveMissing)
     local found={}
     for path in pairs(allowed) do
@@ -218,7 +259,7 @@ local function create(g,s,source,asset,path)
         if read(e.clone,'bHiddenInGame')==true then e.clone:SetHiddenInGame(false,false) end
         if read(e.clone,'bUseAttachParentBound')==true then e.clone.bUseAttachParentBound=false end
         e.clone:SetAbsolute(true,true,true)
-        e.clone:K2_SetWorldRotation({Pitch=0,Yaw=0,Roll=0},false,{},true)
+        transformNoSweep(e.clone,'K2_SetWorldRotation',{Pitch=0,Yaw=0,Roll=0})
         e.clone:SetVisibility(true,false)
         if leaf then
             -- The cooked player leaf system uses NET_Mutants and distance
@@ -330,8 +371,9 @@ end
 local function discover(g,s,components,entries)
     local started=(M.clock or os.clock)()
     local candidates={};local checked=0;local sources={};local sourceAssets={};local newAsset=false
-    -- Resolve only known templates. UObject/FField name conversion traverses
-    -- native outer chains, so it must never identify live particle providers.
+    local needFallback=false
+    -- Classify only the immutable template returned by a fresh owned source.
+    -- Never convert a live component/provider name, load an asset or scan the world.
     local pawnId=address(s.pawn)
     if not pawnId then return candidates end
     for _,entry in pairs(components) do
@@ -346,7 +388,17 @@ local function discover(g,s,components,entries)
                     if not (g.known and g.known[assetId]) and not (g.sourceAssets and g.sourceAssets[assetId]) then
                         newAsset=true
                     end
-                    sources[#sources+1]={source=c,asset=asset,id=assetId}
+                    local path=g.known and g.known[assetId]
+                    if not path then
+                        local observed=templatePath(asset)
+                        if observed then g.assets[observed]=asset
+                        elseif observed==nil then needFallback=true end
+                    end
+                    -- Metadata calls cannot lend a pooled source its former
+                    -- owner/asset authority. Close both fresh backlinks.
+                    if valid(c)and address(call(c,'GetOwner'))==pawnId and address(call(c,'GetAsset'))==assetId then
+                        sources[#sources+1]={source=c,asset=asset,id=assetId}
+                    end
                 end
             end
         end
@@ -359,9 +411,9 @@ local function discover(g,s,components,entries)
     -- polling. The previous source
     -- set is bounded by the same 64-component inspection cap.
     local lookupStarted=(M.clock or os.clock)()
-    local known=assets(g,not g.assetsResolved or newAsset or g.retryMissing)
+    local known=assets(g,needFallback and(not g.assetsResolved or newAsset or g.retryMissing))
     g.retryMissing=false
-    if newAsset then
+    if needFallback and newAsset then
         for id in pairs(sourceAssets) do if not known[id] then g.retryMissing=true;break end end
     end
     g.assetsResolved=true;g.sourceAssets=sourceAssets;g.known=known
@@ -472,7 +524,7 @@ function M.update(s,now,root,log)
                 if type(active)~='boolean' then error('native weather activation unavailable') end
             end
             if e.x~=position.X or e.y~=position.Y or e.z~=position.Z then
-                e.clone:K2_SetWorldLocation({X=position.X+e.offset.X,Y=position.Y+e.offset.Y,Z=position.Z+e.offset.Z},false,{},true)
+                transformNoSweep(e.clone,'K2_SetWorldLocation',{X=position.X+e.offset.X,Y=position.Y+e.offset.Y,Z=position.Z+e.offset.Z})
                 -- Positions are set in WORLD centimetres. Do not decode/copy a
                 -- source Position buffer: Niagara may store it in a local LWC tile.
                 if e.target then e.clone[e.target.method](e.clone,e.target.key,position) end

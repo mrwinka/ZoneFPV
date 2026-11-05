@@ -1,0 +1,57 @@
+ZoneFPV 0.3.0 RC3 — исходники для корня репозитория
+
+Основа: сохранённый RC3 snapshot 8e33c2f0f1f65807bfaf036fc95f54e89385c395.
+Локальный установочный RC3 ZIP не изменён. SHA-256:
+b331a18c280ea1fa98aa634263f9655b2cf206114eeb95cb08ac5ca667eec954.
+146 файлов runtime/resources (включая все 98 Lua-модулей) и 9 файлов установщика/
+манифеста совпадают с ним побайтно. Удалённый asset GitHub не скачивался.
+C++ взят из сохранённого RC3 snapshot; полная воспроизводимая привязка каждого
+C++ файла к опубликованным бинарникам в этой задаче не устанавливалась.
+EXE/DLL исключены: комплект предназначен для исходников, а не установки игры.
+
+ZoneFPVSensory: включены src/native_sensory_gate.cpp, точный src/sensory_profile.h,
+MinHook и настоящий Sensory-Build.ps1. Profile совпадает с сохранённым RC3 build
+input и относится к конкретному game executable. Генератор другого profile,
+зависящий от исследовательских локальных инструментов, не является частью сборки.
+
+Thermal: сохранены существующие HLSL/Python/PowerShell/C++ инструменты авторинга,
+cook и упаковки, тесты, пять собственных .uasset, .uplugin, icon и mod cook ini.
+Хеши шести descriptor/asset inputs совпали с финальным сохранённым cook plan.
+Поддеревья SDK Mods/ZoneFPVThermal и Config/Custom/... сохранены внутри
+ tools/thermal-material/sdk/. SDK/Engine/game binaries и local UE4SS не включены.
+
+Недостающие/внешние компоненты и ограничения:
+- MSVC x64, Windows SDK, Zone Kit/UE5.5/editor scripting — внешние зависимости.
+- Исторический thermal cook/packaging использует абсолютные пути, SDK hashes и
+  private plans/receipts/logs. Эти локальные записи исключены: в частности
+  cook5-headless-plan-v2.json, cook4-plan.json, official-mod-creation.json,
+  runtime-package-metadata-plan.json, author/cook receipts и inventory reports.
+  Код и собственные исходные ассеты сохранены, но полностью переносимого
+  one-command pipeline без адаптации и новых local SDK inputs здесь нет.
+- Четыре теста требуют исключённых личных aircraft/input/calibration captures:
+  aircraft_motor_fit_test.lua, aircraft_restart_test.lua,
+  assembly_recovery_inertia_test.lua, field_ground_recovery_test.lua.
+  Synthetic fixtures и исторические code fixtures других тестов включены.
+- В этой подготовленной копии .gitignore разрешает ровно 39 включённых
+  source/fixture-файлов из build/. Остальные результаты сборки остаются
+  исключёнными. Сохраните папку build/ при переносе в репозиторий.
+
+Перенести СОДЕРЖИМОЕ этой папки в корень репозитория с сохранением путей.
+Отдельный список удалений относится только к старым файлам репозитория.
+Сборки, тесты, commit/push, PR, теги и релизы не запускались и не менялись.
+Оригиналы проекта не изменены. Отсутствующие исходники/сценарии не выдумывались.
+
+Подготовка описаний и публикационной копии — 5 ноября 2026:
+- README.md и README_RU.md заменены подробными описаниями RC3, включая
+  актуальную сборку Sensory и ограничения воспроизводимости thermal.
+- .gitignore дополнен точным списком 39 build/ source/fixture-файлов;
+  этот SOURCE_SNAPSHOT.txt уточнён соответственно. Код, ассеты, установщик,
+  тесты и релизный манифест не изменены.
+- Добавлен .gitattributes для сохранения исходных переводов строк при
+  добавлении и получении файлов через Git; это сохраняет хеши манифеста.
+- Все 98 Lua-модулей и 146 присутствующих записей Release-Payload.json
+  независимо сопоставлены с исходным установочным ZIP; хеши совпали.
+- Полная сборка, тестовые наборы и запуск мода при этой подготовке
+  не выполнялись. Опубликованный установочный архив не изменён.
+- Удаления относительно проверенной main: mod/scan-frame-a.txt и
+  mod/scan-frame-b.txt. Commit/push и изменение тегов не выполнялись.

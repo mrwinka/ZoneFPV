@@ -139,8 +139,8 @@ test('accepted 2x 3x 4x presets preserve their horizontal scaling and Acro rotat
     end
 end)
 
-test('continuous 0-5 speed values validate and zero power safely falls',function()
-    for _,speed in ipairs({0,.25,.75,1.5,2.5,5}) do
+test('only continuous 1-5 speed values validate and remain finite',function()
+    for _,speed in ipairs({1,1.25,1.5,2.5,5}) do
         local cfg=setmetatable({speed_preset=speed},{__index=c});f.validate(cfg)
         local s=f.new({x=0,y=0,z=100},0)
         for _=1,240 do f.step(s,{roll=0,pitch=0,yaw=0,throttle=1},cfg,cfg.step) end
@@ -150,6 +150,7 @@ test('continuous 0-5 speed values validate and zero power safely falls',function
         assert(s.v.z==s.v.z)
     end
     assert(not pcall(f.validate,setmetatable({speed_preset=5.01},{__index=c})))
+    for _,speed in ipairs({0,.25,.75,.999})do assert(not pcall(f.validate,setmetatable({speed_preset=speed},{__index=c})))end
 end)
 test('fall trajectory is identical across presets and a mid-air preset change',function()
     local base=f.new({x=0,y=0,z=100},0)
@@ -194,7 +195,7 @@ test('slope collisions remove inward world velocity at every speed',function()
     end
 end)
 test('low presets behave like reduced transmitter throttle, not slowed displacement',function()
-    for preset,limit in pairs({[0.5]=0.5,[1]=0.7}) do
+    for preset,limit in pairs({[1]=0.7,[1.5]=.85}) do
         local low=f.new({x=0,y=0,z=100},0)
         local reference=f.new({x=0,y=0,z=100},0)
         local cfg=setmetatable({speed_preset=preset},{__index=c})
@@ -220,7 +221,7 @@ test('zero-throttle coasting has no additional drag or displacement loss in low 
 end)
 test('low profiles remain capable of takeoff with ordered power and unchanged yaw',function()
     local previous=0
-    for _,preset in ipairs({0.5,1,2}) do
+    for _,preset in ipairs({1,1.5,2}) do
         local s=f.new({x=0,y=0,z=0},0)
         local cfg=setmetatable({speed_preset=preset},{__index=c})
         for i=1,240 do f.step(s,{roll=0,pitch=0,yaw=0.5,throttle=1},cfg,c.step) end

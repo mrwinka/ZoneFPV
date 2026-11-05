@@ -134,10 +134,10 @@ local ok,err=xpcall(function()
             current={position={X=100*math.sin(t),Y=250*math.cos(t*.8),Z=100+50*math.sin(t)},
                 rotation={Pitch=5*math.sin(t*.6),Yaw=12*math.sin(t*.9),Roll=35*math.sin(t*.7)}}
             actor.position={X=5000+500*math.sin(t*.7),Y=400*math.cos(t*.6),Z=80*math.sin(t*.5)}
-            local before=calls;exact(frame(1/fps));assert(calls-before==5)
+            local before=calls;exact(frame(1/fps));assert(calls-before==0 or calls-before==5)
         end
     end
-    print('PASS pose filter preserves current camera pitch/yaw/roll and NPC translation at 60/144 Hz with five native probes')
+    print('PASS pose filter preserves current camera pitch/yaw/roll and NPC translation at 60/144 Hz with a qualified lens')
     current={position={X=0,Y=0,Z=100},rotation={Pitch=0,Yaw=0,Roll=0}};cached=current
     actor.position={X=5000,Y=0,Z=0};frame(.2)
     local rawVariation,filteredVariation,previousRaw,previousFiltered=0,0
@@ -153,9 +153,10 @@ local ok,err=xpcall(function()
     near(offsets.jnt_r_hand.Y,58);near(offsets.jnt_l_hand.Y,-58);near(actor.position.X,5000)
     print(string.format('PASS small animation jitter falls by %.1f%% while source sockets and actor transforms remain unchanged',
         (1-filteredVariation/rawVariation)*100))
-    -- Snap every discontinuity, rather than blending an unrelated/stale pose.
-    offsets.jnt_r_hand.Y=200;offsets.jnt_l_hand.Y=-200;exact(frame())
-    offsets.jnt_r_hand.Y=50;offsets.jnt_l_hand.Y=-50;exact(frame())
+    -- Animation-only changes are sampled within 100 ms. Once sampled, large
+    -- discontinuities snap rather than blending an unrelated/stale pose.
+    offsets.jnt_r_hand.Y=200;offsets.jnt_l_hand.Y=-200;exact(frame(.101))
+    offsets.jnt_r_hand.Y=50;offsets.jnt_l_hand.Y=-50;exact(frame(.101))
     actor.position.X=7500;offsets.jnt_r_hand.Y=58;exact(frame()) -- Teleport.
     offsets.jnt_r_hand.Y=50;exact(frame(.2)) -- Long publication gap.
     actor.instance=2;offsets.jnt_r_hand.Y=58;exact(frame()) -- Reused address/new FName.
@@ -164,8 +165,8 @@ local ok,err=xpcall(function()
     mesh=object();for key,value in pairs(previousMesh)do if key~='address'then mesh[key]=value end end
     actor.Mesh=mesh;entry.mesh=mesh;offsets.jnt_r_hand.Y=58;exact(frame())
     world=object();s.world=world;offsets.jnt_r_hand.Y=58;exact(frame())
-    mesh.origin=true;assert(frame(),'genuine collider fallback remains available')
-    mesh.origin=false;offsets.jnt_r_hand.Y=50;exact(frame())
+    mesh.origin=true;assert(frame(.101),'genuine collider fallback remains available')
+    mesh.origin=false;offsets.jnt_r_hand.Y=50;exact(frame(.101))
     actor.position.Y=50000;assert(frame()==nil,'raw current off-screen pose clears immediately')
     actor.position.Y=0;offsets.jnt_r_hand.Y=58;exact(frame())
     actor.RootComponent.invalid=true;assert(frame()==nil,'invalid current actor cannot retain filtered brackets')

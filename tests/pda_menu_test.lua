@@ -16,14 +16,15 @@ function methods:IsValid()return not self.dead end
 function methods:GetAddress()return self.id end
 function methods:IsAnyClass()return self.className~=nil end
 function methods:GetFullName()return self.fullNameOverride or (self.className and 'Class '..self.className or self.kind)end
-function methods:GetClass()return self.class end
+function methods:GetClass()return self.class or classes.GenericUObject end
 function methods:GetSuperStruct()return self.super end
 function methods:GetWorld()return self.world or world end
 function methods:GetOwningPlayer()ownershipReads=ownershipReads+1;if not self.ownerPending then return pc end end
 function methods:GetOwningLocalPlayer()return nil end
 function methods:GetVisibility()return self.visibility or 0 end
 function methods:SetVisibility(v)self.visibility=v end
-function methods:GetRenderOpacity()return 1 end
+function methods:GetRenderOpacity()return self.opacity or 1 end
+function methods:SetRenderOpacity(value)self.opacity=value end
 function methods:GetParent()return self.parent end
 function methods:GetOuter()return self.outer end
 function methods:IsInViewport()return self.viewport or false end
@@ -46,11 +47,18 @@ function methods:GetDesiredSize()
     if self.desiredUnavailable then return {X=0,Y=0}end
     if self.desiredSize then return self.desiredSize end
     local size=self.Font.Size
-    return {X=#(self.text or '')*size*.82,Y=size*1.6}
+    local maximum,lines=0,0
+    for line in ((self.text or '')..'\n'):gmatch('(.-)\n')do
+        local width=0
+        for _,cp in utf8.codes(line)do width=width+size*(cp==0x57 and 1.15 or cp==0x69 and .35 or .82)end
+        maximum=math.max(maximum,width);lines=lines+1
+    end
+    return {X=maximum,Y=math.max(1,lines)*size*1.6}
 end
 function methods:SetClipping(value)self.clipping=value end
 function methods:SetColorAndOpacity(v)self.color=v;self.ColorAndOpacity=v end
-function methods:SetBackgroundColor(v)self.color=v end
+function methods:SetBackgroundColor(v)self.color=v;self.backgroundColor=v end
+function methods:SetForegroundColor(v)self.foregroundColor=v end
 function methods:SetBrushColor(v)self.color=v end
 function methods:SetPadding(v)self.padding=v end
 function methods:SetHorizontalAlignment(v)self.halign=v end
@@ -70,6 +78,7 @@ function methods:SetRenderTransformAngle(v)self.angle=v end
 function methods:SetHeightOverride(v)self.heightOverride=v end
 function methods:SetOrientation(v)self.orientation=v end
 function methods:SetConsumeMouseWheel(v)self.consumeWheel=v end
+function methods:GetScrollOffset()return self.scrollOffset or 0 end
 function methods:SetScrollOffset(v)self.scrollOffset=v;self.scrollResets=(self.scrollResets or 0)+1 end
 function methods:ScrollWidgetIntoView(widget,animate,destination,padding)
  assert(widget.parent==self.children[1]and not animate and destination==0 and padding==0,'Only owned list descendants enter view')
@@ -104,6 +113,7 @@ end
 local function obj(kind)
     serial=serial+1;local o=setmetatable({id=serial,kind=kind,Font={Size=12}}, {__index=methods});objects[#objects+1]=o;return o
 end
+classes.GenericUObject=obj('GenericUObjectClass');classes.GenericUObject.className='/Script/Test.GenericUObject'
 function methods:AddChild(child)
     child.parent=self;child.Slot=obj(self.kind=='Tabs'and 'HorizontalBoxSlot'or 'Slot')
     self.children=self.children or {};self.children[#self.children+1]=child;return child.Slot
@@ -120,7 +130,7 @@ local function nativeTabFixture()
     return tab
 end
 function methods:Create(context,class,owner)
-    if class.className=='/Script/Stalker2.PageViewBase'then
+    if class.className=='/Script/Stalker2.PDAPage'then
         assert(context==pc and owner==pc,'Native page requires local player ownership')
         created=created+1;local page=obj('OwnedPage');page.class=class;page.WidgetTree=obj('OwnedTree');return page
     end
@@ -152,7 +162,7 @@ local function nativeMove(panel,direction)
             current=current%#tabs
         end
         local tab=tabs[current+1]
-        if tab:GetVisibility()~=1 and tab:GetVisibility()~=2 then panel:ClickMenuButton(tab.ButtonId);return end
+        if tab:GetVisibility()~=1 and tab:GetVisibility()~=2 and tab:GetIsEnabled()then panel:ClickMenuButton(tab.ButtonId);return end
     end
 end
 function methods:MoveSelectSlotToPreviousSlot()nativeMove(self,-1)end
@@ -164,6 +174,19 @@ function methods:InjectInputForAction(action,value,modifiers,triggers)
 end
 FText=function(v)return v end;FName=function(v)return v end
 StaticFindObject=function(path)
+    if path=='/Script/Stalker2.EPDAPageType'or path=='/Script/Stalker2:EPDAPageType'then
+        classes[path]=classes[path]or obj('EPDAPageType')
+        classes[path].GetNameByValue=function(self,value)
+            local names={[0]='Map','Journal','Notes','Upgrades','Statistic','Bestiary','Tutorial','GetCount'}
+            return {ToString=function()return names[value]and 'EPDAPageType::'..names[value]or 'None'end}
+        end
+        classes[path].ForEachName=function(self,visit)
+            for name,value in pairs({Map=0,Journal=1,Notes=2,Upgrades=3,Statistic=4,Bestiary=5,Tutorial=6,GetCount=7})do
+                visit({ToString=function()return 'EPDAPageType::'..name end},value)
+            end
+        end
+        return classes[path]
+    end
     if path=='/Script/Stalker2.EWidgetNameEx'or path=='/Script/Stalker2:EWidgetNameEx'then
         enumReads=enumReads+1
         if not enumAvailable or enumColonOnly and path=='/Script/Stalker2.EWidgetNameEx'then return nil end
@@ -181,12 +204,17 @@ StaticFindObject=function(path)
     if missingUMG[path]then return nil end
     classes[path]=classes[path]or obj(path)
     if path:match('^/Script/UMG%.')then classes[path].className=path end
-    if path=='/Script/Stalker2.PageViewBase'then classes[path].className=path end
+    if path=='/Script/Stalker2.PDAPage'then classes[path].className=path end
     return classes[path]
 end
 StaticConstructObject=function(class,outer)
     created=created+1;assert(outer.kind=='OwnedTree','Content must use its own initialized page tree')
-    local widget=obj(class.kind);widget.outer=outer;return widget
+    local widget=obj(class.kind);widget.outer=outer
+    if class.className=='/Script/UMG.EditableTextBox'then
+        widget.WidgetStyle={TextStyle={Font={Size=12}},ForegroundColor={},BackgroundColor={},FocusedForegroundColor={},ReadOnlyForegroundColor={}}
+        for _,state in ipairs({'Normal','Hovered','Focused','ReadOnly'})do widget.WidgetStyle['BackgroundImage'..state]={DrawAs=1,TintColor={}}end
+    end
+    return widget
 end
 NotifyOnNewObject=function(path,fn)
     assert(path=='/Script/Stalker2.PDAView'or path=='/Game/GameLite/FPS_Game/UIRemaster/PDA/W_PDABookView.W_PDABookView_C');callback=fn
@@ -199,29 +227,64 @@ FindAllOf=function(name)
     if name=='HudHintsPanel'then return {hint}end
     return existingWidgets[name]or {}
 end
-local function setup(navigationKeys)
-    world=obj('World');pc=obj('PC');view=obj('PDA');view.WidgetName=enumPDA;view.viewport=true;view.Container=obj('Overlay');view.Switcher=obj('Switcher');view.WidgetTree=obj('Tree')
+local function nativePages(host)
+    host.bShouldEnableNavigation=true;host.bShouldEnableClick=true
+    host.NavigationPanel.bShouldEnableClick=true
+    host.NavigationPanel.PrevPageHint=obj('PreviousPageHint');host.NavigationPanel.NextPageHint=obj('NextPageHint')
+    host.NavigationPanel.SlotContainer.children={};host.Switcher.children={}
+    for i=1,7 do
+        local tab=nativeTabFixture();tab.ButtonId=i==1 and 'Map'or 'Native'..i
+        host.NavigationPanel.SlotContainer.children[i]=tab
+        local page=obj('NativePage'..i);page.class=StaticFindObject('/Script/Stalker2.PDAPage');page.PDAPage=i-1;page.bOpenedFromDialog=false
+        host.Switcher.children[i]=page
+    end
+end
+local function setup(navigationKeys,phased)
+    world=obj('World');pc=obj('PC');pc.Pawn=obj('PlayerPawn');view=obj('PDA');view.WidgetName=enumPDA;view.viewport=true;view.Container=obj('Overlay');view.Switcher=obj('Switcher');view.WidgetTree=obj('Tree')
     view.class=obj('W_PDABookView_C');view.class.className='/Game/GameLite/FPS_Game/UIRemaster/PDA/W_PDABookView.W_PDABookView_C'
     manager=obj('Manager');manager.OpenViews={view};hint=obj('Hint')
     view.NavigationPanel=obj('Navigation');view.NavigationPanel.SlotContainer=obj('Tabs');view.NavigationPanel.PDASectionSwitch=0
-    local tab=nativeTabFixture();view.NavigationPanel.SlotContainer.children={tab}
-    view.Switcher.children={obj('NativePage')}
+    nativePages(view)
     hint.OpenPDA=obj('OpenPDA');hint.OpenPDA.MimicButtonElement=obj('Mimic')
     hint.OpenPDA.MimicButtonElement.InputAction=obj('Action');hint.OpenPDA.MimicButtonElement.InputTrigger=obj('Trigger')
     subsystem=obj('Subsystem');created=0
     snapshot={cfg={flight_mode='acro'}}
-    return M.new{root='',snapshot=function()return snapshot end,
+    local instance
+    instance=M.new{root='',synchronousControls=not phased,snapshot=function()return snapshot end,
         execute=function(command)commands[#commands+1]=command;return true end,log=function(m)logs[#logs+1]=m end,
         geometry={query=function(widget)
             widget.geometryReads=(widget.geometryReads or 0)+1
             if widget.geometryUnavailable then return nil,'native_geometry_unavailable'end
-            local g=widget.geometry or {width=640,height=40,x=0,y=0,scale=1}
+            local g=widget.geometry or(widget==instance.body and {width=1600,height=900,x=0,y=0,scale=1})or {width=640,height=40,x=0,y=0,scale=1}
             return {width=g.width,height=g.height,x=(pointer.X-g.x)/(g.scale or 1),y=(pointer.Y-g.y)/(g.scale or 1)}
         end},
         tool=function()return true end,navigationKeys=navigationKeys}
+    return instance
 end
+-- LuaMadeSimple registers the EngineTick state, not Lua coroutine.create()
+-- states. Model that shipping bridge contract for every native-shaped call.
+local rejectedBridgeCalls,nativeBridgeCalls=0,0
+local function nativeCall(fn)
+    return function(...)
+        local _,main=coroutine.running()
+        if not main then rejectedBridgeCalls=rejectedBridgeCalls+1;error('unregistered UE4SS Lua state')end
+        nativeBridgeCalls=nativeBridgeCalls+1
+        return fn(...)
+    end
+end
+for name,fn in pairs(methods)do methods[name]=nativeCall(fn)end
+StaticFindObject=nativeCall(StaticFindObject)
+StaticConstructObject=nativeCall(StaticConstructObject)
+FindAllOf=nativeCall(FindAllOf)
+FText=nativeCall(FText);FName=nativeCall(FName)
+local rejectedState=coroutine.create(function()return methods.IsValid({})end)
+local acceptedState,stateError=coroutine.resume(rejectedState)
+assert(not acceptedState and tostring(stateError):find('unregistered UE4SS Lua state',1,true)and rejectedBridgeCalls==1,
+ 'Fixture must reject the real shipping bridge failure before exercising PDA construction')
+rejectedBridgeCalls=0
 local menu=setup()
 assert(menu:update(1,pc)==true and created>0)
+assert(menu.theme,table.concat(logs,'; ',math.max(1,#logs-3)))
 assert(menu.theme.colors.page.R<.01 and menu.theme.colors.page.R>menu.theme.colors.page.G and menu.theme.colors.page.G>menu.theme.colors.page.B,'Field instrument matches native reddish charcoal instead of olive black')
 assert(menu.title.widget.color.SpecifiedColor.R==menu.theme.colors.heading.R and menu.sidebarTitle.widget.color.SpecifiedColor.G==menu.theme.colors.heading.G,'Native heading cream is applied without changing title font or placement')
 local footerCount=0
@@ -241,17 +304,17 @@ assert(menu.rowWidgets[1].edge:GetVisibility()==3 and menu.rowWidgets[2].edge:Ge
 for _,edge in ipairs(menu.surfaceFrame)do assert(edge:GetVisibility()==3,'Instrument frame never intercepts menu input')end
 for _,row in ipairs(menu.rowWidgets)do assert(row.rule:GetVisibility()==3,'Row rules never intercept slider/click input')end
 assert(menu.sectionTabs[1].background.color==menu.theme.colors.tabActive and menu.sectionTabs[1].background:GetVisibility()==3)
-assert(menu.sectionTabs[1].text.widget.color.SpecifiedColor==menu.theme.colors.tabText and menu.sectionTabs[2].background:GetVisibility()==1)
+assert(menu.sectionTabs[1].text.widget.color.SpecifiedColor==menu.theme.colors.tabText and menu.sectionTabs[2].background:GetVisibility()==3)
 assert(menu.description.widget.Font.Size==13 and menu.description.widget.color.SpecifiedColor.R==menu.theme.colors.muted.R,'Description is restrained prose rather than a large bold control label')
 local sectionSlot=menu.sectionTabs[1].widget.Slot.anchors
-assert(sectionSlot.Minimum.X==.272 and sectionSlot.Minimum.Y==.115 and sectionSlot.Maximum.X==.272+.226,'Subtab layout remains unchanged by its decorative backing')
+assert(sectionSlot.Minimum.X==.272 and sectionSlot.Minimum.Y==.115 and sectionSlot.Maximum.X==.272+.167,'Four compact concept tabs fit the content column')
 assert(menu.scroll.Slot.anchors.Minimum.X==.272 and menu.scroll.Slot.anchors.Minimum.Y==.25,'Existing content column and vertical scroll position remain unchanged')
 local initial=created
 assert(menu.pageHost.widget.parent==view.Switcher and menu.pageHost.tree.RootWidget==menu.root,
  'Content must be an initialized native page in the actual Switcher')
 assert(menu.body.Slot.anchors.Minimum.Y==0 and menu.body.Slot.anchors.Maximum.Y==1,
  'Content uses native page bounds instead of guessed viewport coordinates')
-assert(menu.tab.widget.parent==view.NavigationPanel.SlotContainer and #view.NavigationPanel.SlotContainer.children==2,
+assert(menu.pageHost.index==7 and menu.tab.widget.parent==view.NavigationPanel.SlotContainer and #view.NavigationPanel.SlotContainer.children==8,
  'ZoneFPV must join the native top row instead of using canvas coordinates')
 assert(menu.buttons[1].widget==menu.tab.button and menu.tab.widget.ButtonId=='ZoneFPV')
 local nativeSelectedColor={SpecifiedColor={R=1,G=.62,B=.18,A=1},ColorUseRule=0}
@@ -273,6 +336,7 @@ assert(menu:requestOpen(1,pc)and menu.active and view.Switcher:GetVisibility()==
 assert(view.NavigationPanel.directClick=='ZoneFPV','F6/direct open uses native synchronous selection')
 for i=1,100 do assert(menu:update(1+i*.02,pc)==true)end
 assert(created==initial,'Opening/refreshing must reuse widgets')
+menu.row=2 -- Flight mode follows the new aircraft build selector.
 pc.keys={Right=true};menu:update(4,pc)
 assert(commands[#commands]=='FPVMode 3d','Native keyboard controls dispatch shared handler')
 view.NavigationPanel.SlotContainer.children[1].Button.pressed=true
@@ -289,7 +353,7 @@ manager.OpenViews={view};view.viewport=true;menu:update(5.31,pc)
 assert(menu.active,'Pending request selects ZoneFPV after native PDA appears')
 local ownedTab=menu.tab.widget
 local ownedPage=menu.pageHost.widget
-menu:destroy();assert(menu.root==nil and ownedTab.removed and ownedPage.removed and #view.NavigationPanel.SlotContainer.children==1 and #view.Switcher.children==1,
+menu:destroy();assert(menu.root==nil and ownedTab.removed and ownedPage.removed and #view.NavigationPanel.SlotContainer.children==7 and #view.Switcher.children==7,
  'Detach must remove only the ZoneFPV tab and page')
 menu=setup();failFont=true;assert(menu:update(10,pc)==true,'Actual PDA pauses flight even if panel construction fails')
 local failedCount=created
@@ -442,7 +506,7 @@ snapshot.session={flight={v={x=1,y=0,z=0}}};snapshot.resourceLevel=1
 snapshot.telemetry={speed=73.4}
 snapshot.resources={ram=8192,commit=16384,known=true,used=100,maximum=1000}
 menu:update(30,pc);menu:requestOpen(30,pc)
-assert(menu.telemetry.lastText:find('73 km/h',1,true),'PDA must use the same scaled speed as OSD')
+assert(menu.telemetry.lastText==''and menu.telemetry.widget:GetVisibility()==1,'PDA settings omit current-flight telemetry')
 assert(menu.resources.lastText:find('Память: ограниченный запас',1,true),'Advisory level must describe memory headroom, not a streaming reduction')
 snapshot.resourceLevel=0;menu:update(31,pc)
 assert(menu.resources.lastText:find('Память: нормально',1,true),'Normal resource status returns after restriction ends')
@@ -497,23 +561,34 @@ local recoveredCount,recoveredSearches=created,globalSearches
 menu:update(121,pc)
 assert(created==recoveredCount and globalSearches==recoveredSearches,'Successful recovery must stop class scans and reuse its widgets')
 menu:destroy();missingUMG={}
--- Actual failure: LMB from a distant native tab used to start a traversal
--- timer and close after an unrelated page/glow update. Own page has index 6.
-menu=setup()
-for i=2,6 do
-    local tab=nativeTabFixture();tab.ButtonId='Native'..i
-    view.NavigationPanel.SlotContainer.children[i]=tab
-    view.Switcher.children[i]=obj('NativePage'..i)
+-- A live CommonTextBlock yields a constructible TextBlock ONLY through the
+-- exact superclass, like the shipping scanner's successful class resolver.
+do
+ local guarded=setup()
+ missingUMG['/Script/UMG.TextBlock']=true;missingUMG['/Script/UMG:TextBlock']=true
+ local textClass=obj('NativeTextBlockClass');textClass.className='/Script/UMG:TextBlock'
+ local commonClass=obj('CommonTextBlockClass');commonClass.className='/Script/CommonUI:CommonTextBlock';commonClass.super=textClass
+ local instance=obj('LoadedCommonText');instance.class=commonClass
+ local oldFirst=FindFirstOf
+ FindFirstOf=nativeCall(function(name)if name=='TextBlock'then return instance end end)
+ assert(guarded:update(122,pc)and guarded.controlsReady and guarded.classes.TextBlock==textClass,
+  'A CommonTextBlock instance must provide its exact UTextBlock superclass, never its cooked/CommonUI class')
+ assert(table.concat(logs,'\n'):find('existing TextBlock GetClass chain',1,true),'Cold resolver must identify its real class-chain source')
+ guarded:destroy();missingUMG={};FindFirstOf=oldFirst
 end
+-- Actual failure: LMB from a distant native tab used to start a traversal
+-- timer and close after an unrelated page/glow update. Own page has index7,
+-- after the game's seven native pages and outside native activation cases0..6.
+menu=setup()
 menu:update(130,pc)
-assert(menu.pageHost.index==6 and #view.Switcher.children==7)
+assert(menu.pageHost.index==7 and #view.Switcher.children==8)
 local clickAllocationCount=created
-for _,start in ipairs({0,2,5})do
+for _,start in ipairs({0,2,6})do
     view.Switcher:SetActiveWidgetIndex(start);view.Switcher.transitions={}
     menu:update(130.01+start,pc)
     menu.tab.button.hovered=true;menu.tab.button.pressed=true;menu:update(130.02+start,pc)
     menu.tab.button.pressed=false;menu:update(130.03+start,pc)
-    assert(menu.active and #view.Switcher.transitions==1 and view.Switcher.transitions[1]==6,
+    assert(menu.active and #view.Switcher.transitions==1 and view.Switcher.transitions[1]==7,
      'Each LMB click must go directly to ZoneFPV without visiting intermediate pages')
     assert(not view.NavigationPanel.transition,'LMB must never start the native traversal timer')
     menu.tab.widget.SelectLine:SetVisibility(2)
@@ -537,8 +612,8 @@ assert(activeSubtab.background.color==menu.theme.colors.tabActive and activeSubt
 inactiveSubtab.widget.hovered=true;menu:update(150.03,pc)
 assert(inactiveSubtab.background.color==menu.theme.colors.hover,'Unselected subsection uses the same restrained hover feedback')
 activeSubtab.widget.hovered=false;inactiveSubtab.widget.hovered=false
-view.NavigationPanel:ClickMenuButton('Native6');menu:update(150.1,pc)
-assert(not menu.active and view.Switcher:GetActiveWidgetIndex()==5 and view.Switcher:GetVisibility()==0,
+view.NavigationPanel:ClickMenuButton('Native7');menu:update(150.1,pc)
+assert(not menu.active and view.Switcher:GetActiveWidgetIndex()==6 and view.Switcher:GetVisibility()==0,
  'Native selection must leave the owned page through the real switcher')
 -- Real Q/E key routing, rather than faking a page-index change.
 local nav=view.NavigationPanel
@@ -549,7 +624,7 @@ end
 selectOwn(160);pc.keys={Q=true};pc.down={Q=true};menu:update(160.02,pc)
 assert(menu.active and nav.moveCalls==0,'Give native input one update before bridging a press')
 menu:update(160.05,pc)
-assert(not menu.active and view.Switcher:GetActiveWidgetIndex()==5 and nav.moveCalls==1,'Q leaves ZoneFPV through one native previous-slot command')
+assert(not menu.active and view.Switcher:GetActiveWidgetIndex()==6 and nav.moveCalls==1,'Q leaves ZoneFPV through one native previous-slot command')
 for i=1,10 do menu:update(160.05+i*.01,pc)end
 assert(nav.moveCalls==1,'Held Q must not step twice or take over a native page')
 selectOwn(161)
@@ -558,7 +633,7 @@ pc.keys={E=true};pc.down={E=true};menu:update(161.02,pc);menu:update(161.05,pc)
 assert(not menu.active and view.Switcher:GetActiveWidgetIndex()==1 and nav.moveCalls==1,'E uses native wrap and skips the hidden first tab')
 nav.SlotContainer.children[1]:SetVisibility(0)
 selectOwn(162);pc.keys={Q=true};pc.down={Q=true};menu:update(162.02,pc)
-nav:ClickMenuButton('Native6');menu:update(162.03,pc)
+nav:ClickMenuButton('Native7');menu:update(162.03,pc)
 assert(nav.moveCalls==0 and #view.Switcher.transitions==1,'If native input handles the press, pending bridge must cancel')
 pc.keys={E=true};pc.down={E=true};menu:update(162.04,pc);menu:update(162.05,pc)
 assert(nav.moveCalls==0,'Native pages retain their own Q/E handler')
@@ -579,7 +654,7 @@ assert(menu.active and nav.moveCalls==0,'Opposite simultaneous keys cancel inste
 selectOwn(165.2);nav.PDASectionSwitch=.5;pc.keys={Q=true};pc.down={Q=true}
 menu:update(165.22,pc);menu:update(165.5,pc)
 assert(menu.active and nav.moveCalls==0,'Native first-movement timer gets its configured delay before bridging')
-nav:ClickMenuButton('Native6');menu:update(165.72,pc);menu:update(165.9,pc)
+nav:ClickMenuButton('Native7');menu:update(165.72,pc);menu:update(165.9,pc)
 assert(not menu.active and nav.moveCalls==0,'A delayed native transition cancels the bridge without another movement')
 selectOwn(165.95);pc.keys={E=true};pc.down={E=true}
 menu:update(165.97,pc);menu:update(166.3,pc)
@@ -592,7 +667,7 @@ selectOwn(167);pc.keys={Q=true};pc.down={Q=true};menu:update(167.02,pc)
 assert(menu.navigationPending)
 local ownedBeforeDetach=menu.pageHost.widget;menu:destroy()
 assert(not menu.navigationPending and ownedBeforeDetach.removed and nav.moveCalls==0,'Detach cancels pending navigation without dispatching it')
-assert(#view.Switcher.children==6 and #view.NavigationPanel.SlotContainer.children==6)
+assert(#view.Switcher.children==7 and #view.NavigationPanel.SlotContainer.children==7)
 -- UIOnly focus suppresses both engine key methods, so exercise the independent
 -- input channel rather than assuming IsInputKeyDown remains available.
 local input={q=false,e=false}
@@ -709,12 +784,12 @@ local function chooseSection(group,section)
     assert(menu.page==group and menu.section==section)
 end
 local slidersCreated=created
-local speedRow=menu.rowWidgets[2]
+local speedRow=menu.rowWidgets[3]
 assert(speedRow.slider:GetVisibility()==0 and speedRow.minus.widget:GetVisibility()==1
  and speedRow.plus.widget:GetVisibility()==1 and speedRow.slider:GetValue()==1.234567,
  'Multipliers use actual sliders and opening preserves the saved precision')
-assert(menu.rowWidgets[1].minus.widget:GetVisibility()==0
- and menu.rowWidgets[3].activate.widget:GetVisibility()==0,
+assert(menu.rowWidgets[2].minus.widget:GetVisibility()==0
+ and menu.rowWidgets[4].activate.widget:GetVisibility()==0,
  'Choices keep arrows; toggles and actions have one clickable value')
 speedRow.slider.captured=true
 menu:update(200.01,pc);menu:update(200.3,pc)
@@ -740,7 +815,7 @@ assert(#commands==2 and commands[2]=='FPVSettings 2.30 37')
 -- the same slider widget for a different setting.
 speedRow.slider.value=.67;menu:update(201.2,pc)
 chooseSection(2,1)
-assert(#commands==3 and commands[3]=='FPVSettings 0.65 37' and menu.page==2 and menu.section==1)
+assert(#commands==3 and commands[3]=='FPVSettings 1.00 37' and menu.page==2 and menu.section==1)
 assert(menu.rowWidgets[1].slider:GetValue()==37 and not menu.rowWidgets[1].pending)
 menu.rowWidgets[1].slider.value=44;menu:update(201.21,pc);menu:update(201.34,pc)
 assert(commands[#commands]=='FPVSettings 1.234567 44',
@@ -751,14 +826,19 @@ assert(geometry.slider.maxValue==6 and geometry.slider.stepSize==1)
 geometry.slider.value=3.2;menu:update(201.4,pc)
 assert(geometry.value.lastText=='2 ×','Geometry slider preview maps positions to actual distance factors')
 menu:update(201.53,pc);assert(commands[#commands]=='FPVDistance 3')
-chooseSection(4,2)
+chooseSection(4,3)
 snapshot.radio={enabled=true,range=1275,attenuation=1.876543};menu.nextRefresh=0;menu:update(201.6,pc)
 assert(menu.rowWidgets[2].slider:GetValue()==1275 and menu.rowWidgets[3].slider:GetValue()==1.876543,
  'Unaligned saved range and precise attenuation must not change on page open')
 menu.rowWidgets[2].slider.value=1841;menu:update(201.61,pc);menu:update(201.74,pc)
 assert(commands[#commands]=='FPVSignal 1 1850 1.876543')
 chooseSection(3,3)
-menu.rowWidgets[4].slider.value=4.04;menu:update(201.8,pc)
+local impactRow
+for _,r in ipairs(menu.rowWidgets)do
+ local item=menu.pages[menu.page].sections[menu.section].rows[r.index]
+ if item and item.key=='Множитель урона от столкновений'then impactRow=r end
+end
+assert(impactRow);impactRow.slider.value=4.04;menu:update(201.8,pc)
 view.NavigationPanel:ClickMenuButton('Map');menu:update(201.81,pc)
 assert(commands[#commands]=='FPVImpact 4.05' and not menu.active,
  'Leaving ZoneFPV commits a pending slider once through the same command handler')
@@ -774,7 +854,7 @@ menu.opts.execute=function(command)
     if on then snapshot.radio={enabled=on=='1',range=tonumber(range),attenuation=tonumber(attenuation)}end
     return true
 end
-menu:update(210,pc);menu:requestOpen(210,pc);chooseSection(4,2)
+menu:update(210,pc);menu:requestOpen(210,pc);chooseSection(4,3)
 menu.rowWidgets[3].slider.value=3.17;menu:update(210.01,pc)
 menu.rowWidgets[1].activate.action()
 assert(#commands==2 and snapshot.radio.enabled==false and snapshot.radio.attenuation==3.15
@@ -794,7 +874,7 @@ menu.sectionTabs[1].action()
 assert(#commands==beforeSectionSwitch+1 and snapshot.radio.attenuation==2.65
  and menu.section==1 and menu.rowWidgets[1].caption.lastText=='Сильно замедлить мир в FPV',
  'An internal section switch commits the pending setting before the reused row changes its meaning')
-menu.sectionTabs[2].action()
+menu.sectionTabs[3].action()
 local beforeFinalExit=#commands
 menu.rowWidgets[3].slider.value=.73
 view.NavigationPanel:ClickMenuButton('Map');menu:update(210.15,pc)
@@ -811,7 +891,7 @@ menu.opts.execute=function(command)
     return true
 end
 menu:update(220,pc);menu:requestOpen(220,pc);chooseSection(3,1)
-assert(menu.telemetry.lastText:find('Заряды 2',1,true),'Armament footer reflects charges left in the active flight')
+assert(menu.telemetry.lastText==''and menu.telemetry.widget:GetVisibility()==1,'PDA omits active-flight ammunition too')
 assert(menu.pages[3].label=='Оснащение'and menu.pages[3].sections[1].label=='Боевой режим'
  and menu.rowWidgets[1].value.lastText=='Сброс + камикадзе'and menu.rowWidgets[2].slider:GetValue()==1.25)
 for i=2,5 do assert(menu.rowWidgets[i].root:GetVisibility()==0,'Both combined payload parameter sets stay available')end
@@ -821,7 +901,7 @@ assert(#commands==2 and snapshot.armament.power==2.25 and snapshot.armament.char
  and snapshot.armament.grenade==1 and snapshot.armament.mode==3,
  'Rapid power/capacity edits preserve both accepted values and the selected grenade')
 snapshot.session.weapons.remaining=math.huge;menu.nextRefresh=0;menu:update(220.3,pc)
-assert(menu.telemetry.lastText:find('Заряды ∞',1,true),'Unlimited ammunition is distinct from an empty finite supply')
+assert(menu.telemetry.lastText=='','Unlimited ammunition also stays in the flight OSD, not the settings PDA')
 local beforeModes=#commands
 for mode=0,3 do
  snapshot.armament.mode=mode;menu.nextRefresh=0;menu:update(220.31+mode*.01,pc)
@@ -903,6 +983,13 @@ menu.opts.osd={execute=function(action,args)
  elseif action=='selectItem'then snapshot.osd.selectedItemID=args.id
  elseif action=='position'then snapshot.osd.items[args.id+1].x,snapshot.osd.items[args.id+1].y=args.x,args.y
  elseif action=='resetLayout'then snapshot.osd=osdModule.defaults();snapshot.osd.selectedItemID=0
+ elseif action=='profileSave'then
+  local id=args.id or snapshot.osd.selectedProfile or 4;if id==0 then id=4 end
+  snapshot.osd.profiles=snapshot.osd.profiles or {};snapshot.osd.profiles[id]={state='saved'};snapshot.osd.selectedProfile=id
+  return true,'profile_saved'
+ elseif action=='profileLoad'then snapshot.osd.selectedProfile=args.id;return true,'saved'
+ elseif action=='exportLayout'then return true,'exported'
+ elseif action=='importLayout'then return true,'imported'
  else snapshot.osd[action]=args.value end
  snapshot.osd.preview,snapshot.osd.previewBounds=osdModule.preview(snapshot.osd)
  return true,'saved'
@@ -948,14 +1035,21 @@ menu.rowWidgets[1].plus.action()
 assert(snapshot.settings.language==1 and snapshot.settings.theme==0,'Theme remains stored without a menu row or write')
 menu.rowWidgets[2].slider.value=54;menu:update(222,pc);menu:update(222.2,pc)
 assert(snapshot.settings.volume==54)
-local limit=menu.rowWidgets[3];assert(limit.number:GetVisibility()==0 and limit.number.text=='3000000')
+local function generalControl(key)
+ local section=menu.pages[menu.page].sections[menu.section]
+ for _,control in ipairs(menu.rowWidgets)do
+  if section.rows[control.index]and section.rows[control.index].key==key then return control end
+ end
+ error('Missing General control: '..key)
+end
+local limit=generalControl('Лимит объектов игры');assert(limit.number:GetVisibility()==0 and limit.number.text=='3000000')
 limit.number.text='2147483647';limit.activate.action();assert(snapshot.settings.objectLimit.value==2147483647)
 limit.number.keyboardFocus=true;limit.number.text='2000123';pc.keys={Enter=true,Q=true};pc.down={Q=true};menu:update(222.3,pc)
 assert(snapshot.settings.objectLimit.value==2000123 and menu.active,'Numeric Enter applies the exact value and owns navigation while focused')
 limit.number.keyboardFocus=false;pc.down={Q=false};pc.keys={};menu:update(222.31,pc)
 limit.number.text='2147483648';local n=#requests;limit.activate.action();assert(#requests==n and menu.statusError)
 assert(menu.feedback.lastText:find('2147483647',1,true),'Local validation error survives neutral helper feedback')
-menu.rowWidgets[4].activate.action();assert(not snapshot.settings.objectLimit.has)
+generalControl('Восстановить лимит по умолчанию').activate.action();assert(not snapshot.settings.objectLimit.has)
 -- Controller wizard and all eight live axes stay inside the same page.
 chooseSection(5,2);assert(contexts[#contexts][2]==1)
 assert(menu.rowWidgets[1].caption.lastText=='Устройство контроллера'and menu.rowWidgets[1].value.lastText=='Pocket USB [DirectInput]')
@@ -977,13 +1071,61 @@ pc.keys={PageUp=true};menu:update(222.44,pc)
 assert(menu.row==8 and menu.scroll.scrolledWidget==menu.rowWidgets[8].root)
 -- Complete OSD controls, item positions and independent styles are local.
 chooseSection(2,2);assert(contexts[#contexts][2]==3 and menu.preview:GetVisibility()==4)
-assert(menu.osdItemTitle.lastText=='Показатели'and #menu.osdItemButtons==15
+assert(menu.osdItemTitle.lastText=='ЭЛЕМЕНТЫ OSD'and #menu.osdItemButtons==15
  and menu.osdItemScroll.orientation==1 and menu.osdItemScroll.consumeWheel==1,'All indicators have a native vertical scrollable selector')
+assert(menu.osdColorButtons and #menu.osdColorButtons==12 and menu.osdSizeInput==nil and #menu.osdFonts==8,
+ 'Selected element uses nativeSlider without an intercepting overlay, five swatches and all eight real renderer font choices')
+-- SlateCore EHorizontalAlignment is Fill0/Left1/Center2/Right3 (UE5.5).
+-- Allocate the actual constructed scroll child before measuring descendants.
+-- Previously this fixture silently substituted the scroll's width for its
+-- right-aligned child, so the narrow far-right list could pass every caption test.
+local function desiredListWidth(widget)
+ if widget:GetVisibility()==1 then return 0 end
+ if widget.kind=='/Script/UMG.CanvasPanel'then
+  -- All owned row-canvas anchors stretch and their offsets are zero. Such a
+  -- canvas supplies no intrinsic width to an Auto SizeBox/VerticalBox parent.
+  return 0
+ end
+ if widget.kind=='/Script/UMG.TextBlock'then return widget:GetDesiredSize().X end
+ local width=0
+ for _,child in ipairs(widget.children or {})do
+  local pad=child.Slot and child.Slot.padding or {}
+  width=math.max(width,desiredListWidth(child)+(pad.Left or 0)+(pad.Right or 0))
+ end
+ local pad=widget.padding or {}
+ return width+(pad.Left or 0)+(pad.Right or 0)
+end
+local function arrangedScrollList(scroll,list,viewportWidth)
+ assert(list.parent==scroll,'Layout must follow the actual owned ScrollBox child')
+ local anchor=assert(scroll.Slot.anchors)
+ local left=anchor.Minimum.X*viewportWidth
+ local available=(anchor.Maximum.X-anchor.Minimum.X)*viewportWidth
+ local desired=math.min(available,desiredListWidth(list))
+ local align=list.Slot.halign or 0
+ if align==0 then return {x=left,width=available,available=available}end
+ assert(align==1 or align==2 or align==3,'Known SlateCore horizontal alignment required')
+ local fraction=align==1 and 0 or align==2 and .5 or 1
+ return {x=left+(available-desired)*fraction,width=desired,available=available}
+end
+local function assertFullScrollList(scroll,list,viewportWidth)
+ local rect=arrangedScrollList(scroll,list,viewportWidth)
+ local left=scroll.Slot.anchors.Minimum.X*viewportWidth
+ assert(math.abs(rect.x-left)<.001 and math.abs(rect.width-rect.available)<.001,
+  string.format('Owned scroll list must start at its clip left and fill%.2fpx, got x%.2f width%.2f (alignment%s)',rect.available,rect.x-left,rect.width,tostring(list.Slot.halign)))
+ return rect
+end
+assertFullScrollList(menu.scroll,menu.rowList,981)
+assertFullScrollList(menu.osdItemScroll,menu.osdItemList,981)
+assert(menu.osdPropertyTab==nil and menu.osdX.parent==menu.osdCoordinateCanvas
+ and menu.osdCoordinateRow.parent==menu.rowList,'Coordinates and every style property share one vertical inspector')
+for _,b in ipairs(menu.osdWorkbenchButtons)do assert(not b.osdPropertyTab,'No property tab control remains')end
 assert(menu.osdItemScroll.Slot.anchors.Maximum.X<menu.preview.Slot.anchors.Minimum.X
- and menu.preview.Slot.anchors.Maximum.X<menu.scroll.Slot.anchors.Minimum.X,'List, preview and inspector occupy separate readable columns')
+  and menu.preview.Slot.anchors.Maximum.X<menu.scroll.Slot.anchors.Minimum.X
+  and menu.osdItemScroll.Slot.anchors.Maximum.Y<=.915 and menu.scroll.Slot.anchors.Maximum.Y<=.915,
+  'Studio has the full library left, preview center and one scrolling properties column right')
 local listWrites=osdWrites
 for i,b in ipairs(menu.osdItemButtons)do
- assert(b.root.parent==menu.osdItemList and b.root.heightOverride==32 and b.text.lastText==snapshot.osd.items[i].label,
+ assert(b.root.parent==menu.osdItemList and b.root.heightOverride>=32 and b.text.lastText:gsub('\n',' ')==snapshot.osd.items[i].label,
   'Every indicator, including hidden ones, has a named owned vertical list entry')
  b.action()
  assert(snapshot.osd.selectedItemID==i-1 and menu.osdSelected==i-1 and menu.rowWidgets[3].value.lastText==snapshot.osd.items[i].label
@@ -998,7 +1140,230 @@ assert(menu.osdItemScroll.scrollOffset==64 and menu.osdItemScroll.intoViewCalls=
 assert(menu.rowWidgets[3].minus.widget:GetVisibility()==1 and menu.rowWidgets[3].plus.widget:GetVisibility()==1
  and menu.osdRowWidgets[4].caption.lastText=='Отображать','Selected indicator uses the list; display permission has its requested label')
 assert(menu.osdRowWidgets[1].caption.lastText=='OSD'and menu.paging==nil and menu.scroll.scrollOffset==0)
-assert(#menu.osdRowWidgets==15 and menu.osdRowWidgets[13].root:GetVisibility()==0 and menu.osdRowWidgets[14].root:GetVisibility()==1,'OSD inspector has13 controls with no XY rows or trailing layout gaps')
+assert(#menu.osdRowWidgets==15 and menu.osdRowWidgets[4].root:GetVisibility()==0 and menu.osdRowWidgets[5].root:GetVisibility()==0
+ and menu.osdRowWidgets[12].root:GetVisibility()==0 and menu.osdRowWidgets[1].root:GetVisibility()==0
+ and menu.osdRowWidgets[13].root:GetVisibility()==0 and menu.osdRowWidgets[14].root:GetVisibility()==1
+ and menu.osdX:GetVisibility()==0 and menu.osdY:GetVisibility()==0 and menu.row==1,
+ 'The single inspector exposes every property continuously and skips the duplicate selected-item status')
+do
+ local original=osdModule.serialize(snapshot.osd);local baselineWrites=osdWrites
+ local function control(key,value,step)
+  for _,b in ipairs(menu.osdWorkbenchButtons)do
+   if b[key]==value and(step==nil or b.coordinateStep==step)then return b end
+  end;error('Missing workbench control '..key..' '..tostring(value))
+ end
+ menu.osdSearch.text='БАТАРЕЯ';menu:update(222.451,pc)
+ assert(menu.osdItemButtons[15].root:GetVisibility()==0 and menu.osdItemButtons[1].root:GetVisibility()==1 and osdWrites==baselineWrites,
+  'Cyrillic search filters actual library entries without changing layout')
+ menu.osdSearch.text='';menu:update(222.452,pc)
+ local group=menu.osdGroupButtons[1];group.action()
+ assert(menu.osdItemButtons[1].root:GetVisibility()==1 and menu.osdItemButtons[15].root:GetVisibility()==0)
+ group.action();assert(menu.osdItemButtons[1].root:GetVisibility()==0)
+ local visible=snapshot.osd.items[1].visible;menu.osdItemButtons[1].toggle.action()
+ assert(snapshot.osd.items[1].visible~=visible and osdWrites==baselineWrites+1)
+ menu.osdItemButtons[1].toggle.action();local y=snapshot.osd.items[1].y
+ menu.osdX.keyboardFocus=true;menu.osdX.text='960';menu:update(222.453,pc)
+ control('coordinateField','x').action()
+ -- The first X control is the one-pixel decrement, based on the fresh item.
+ assert(math.abs(snapshot.osd.items[1].x-(math.floor(.14*1920+.5)-1)/1920)<1e-12)
+ menu.osdX.text='960';menu:update(222.454,pc)
+ local apply;for _,b in ipairs(menu.osdWorkbenchButtons)do if b.coordinateField=='x'and b.coordinateStep==nil then apply=b end end
+ apply.action();assert(snapshot.osd.items[1].x==.5 and snapshot.osd.items[1].y==y,
+  'Typed pixel X commits exactly one field and preserves the fresh Y sibling')
+ local writes=osdWrites;menu.osdX.text='1921';menu:update(222.455,pc);apply.action()
+ assert(osdWrites==writes and menu.statusError and menu.feedback.lastText:find('0–1920',1,true),'Invalid coordinates show a bounded visible error')
+ menu.osdX.text='288';menu:update(222.456,pc);apply.action();menu.osdX.keyboardFocus=false
+ assert(menu.osdX:GetVisibility()==0 and menu.osdRowWidgets[6].root:GetVisibility()==0
+  and menu.osdRowWidgets[5].root:GetVisibility()==0 and menu.osdRowWidgets[2].root:GetVisibility()==0,
+  'Coordinates, size, color and font remain in the same scroll inspector')
+ writes=osdWrites;menu.osdRowWidgets[5].slider.value=60;menu:update(222.457,pc);menu:update(222.457+.13,pc)
+ assert(osdWrites==writes+1 and snapshot.osd.items[1].size==60,'Style size control changes the selected element')
+ menu.osdProfileButtons[4].action();assert(snapshot.osd.selectedProfile==4 and menu.feedback.lastText=='Профиль сохранён'
+  and menu.osdProfileButtons[4].background:GetVisibility()==4,'Profile cards contain interactive children and dispatch real profile actions')
+ control('osdAction','exportLayout').action();assert(menu.feedback.lastText:find('osd-layout-export.txt',1,true))
+ local execute=menu.opts.osd.execute;menu.opts.osd.execute=function()return false,'invalid_import'end
+ control('osdAction','importLayout').action();assert(menu.statusError and menu.feedback.lastText:find('osd-layout-import.txt',1,true))
+ menu.opts.osd.execute=execute
+ snapshot.osd=assert(osdModule.parse(original));snapshot.osd.selectedItemID=0;menu.nextRefresh=0;menu:update(222.458,pc)
+ assert(menu.osdGuideLines[1]:GetVisibility()==3 and menu.osdGuideLines[2]:GetVisibility()==3)
+end
+print('PASS OSD workbench native search/folds/toggles/XY/style/profile actions and visible validation errors')
+do
+ -- Exercise actual UMG-shaped press/release and native scalar geometry through
+ -- the real rollback-safe controller, not the row command mock above.
+ local original=osdModule.serialize(snapshot.osd);local oldAdapter=menu.opts.osd
+ local files={['mouse/osd-layout.txt']=original};local publications=0
+ local fs={read=function(path)return files[path],files[path]and nil or 'missing'end,
+  write=function(path,value)files[path]=value;return true end,
+  remove=function(path)files[path]=nil;return true end,
+  rename=function(a,b)if not files[a]or files[b]then return false end;files[b],files[a]=files[a],nil
+   if b=='mouse/osd-layout.txt'then publications=publications+1 end;return true end}
+ local controller=osdModule.new('mouse',{fs=fs,clock=function()return 0 end})
+ local now=222.4581
+ local function tick()now=now+.000001;menu:update(now,pc)end
+ local function sync()snapshot.osd=controller.snapshot();menu.nextRefresh=0;tick()end
+ menu.opts.osd={execute=function(action,args)local ok,reason=controller.execute(action,args);snapshot.osd=controller.snapshot();return ok,reason end}
+ sync()
+ for i,b in ipairs(menu.osdColorButtons)do
+  assert(b.widget:GetVisibility()==0 and b.background:GetVisibility()==3)
+  local chip=b.background.color
+  b.widget.hovered=true;b.widget.pressed=true;tick();b.widget.pressed=false;tick()
+  assert(snapshot.osd.items[1].color==i-1 and b.outline:GetVisibility()==3 and b.background.color==chip,
+   'Mouse chips persist the exact selected color and hover cannot recolor the chip')
+  local expected=menu.theme:colorBytes(osdModule.colorRGB(i-1));local text=menu.previewTexts[1].widget.color.SpecifiedColor
+  assert(math.abs(text.R-expected.R)<1e-12 and math.abs(text.G-expected.G)<1e-12,
+   'The selected chip repaints the actual owned preview text')
+  b.widget.hovered=false;tick()
+ end
+ assert(publications==#menu.osdColorButtons-1 and osdModule.new('mouse',{fs=fs}).snapshot().items[1].color==#menu.osdColorButtons-1,
+  'Reopening the real serialized layout retains per-element color')
+ local row=menu.osdRowWidgets[5];local input=row.slider
+ local sizeBefore=snapshot.osd.items[1].size
+ local siblings=osdModule.serialize(snapshot.osd);local writes=publications
+ input.captured=true;input.value=43;tick()
+ assert(row.dragging and row.pending.number==43 and snapshot.osd.items[1].size==sizeBefore,
+  'The ordinary UMG Slider owns the mouse and previews without saving a held thumb')
+ input.value=72;tick();assert(row.pending.number==72 and publications==writes and row.value.lastText=='72')
+ input.value=66;input.captured=false;tick()
+ assert(not row.dragging and publications==writes+1 and snapshot.osd.items[1].size==66,
+  'Native Slider release reads its final value and publishes only once')
+ local reopened=osdModule.new('mouse',{fs=fs}).snapshot();assert(reopened.items[1].size==66 and reopened.items[1].color==#menu.osdColorButtons-1)
+ reopened.items[1].size=sizeBefore;assert(osdModule.serialize(reopened)==siblings,'Size saves no sibling/color/coordinate changes')
+ writes=publications;input.captured=true;input.value=20;tick();assert(row.pending)
+ controller.execute('selectItem',{id=1});snapshot.osd=controller.snapshot();tick()
+ input.value=60;tick();assert(row.cancelledCapture and not row.pending and publications==writes,
+  'External selection cancels the native capture until physical release')
+ input.captured=false;tick();assert(publications==writes and not row.pending,
+  'The stale native release cannot target another selected indicator')
+ controller.execute('selectItem',{id=0});sync()
+ -- All font choices are the exact existing renderer IDs, not invented UMG
+ -- font assets. Exercise ordinary native Button press/release and reopen.
+ local originalItems=osdModule.serialize(snapshot.osd):match('\n(.*)')
+ for i,b in ipairs(menu.osdFonts)do
+  menu.osdRowWidgets[2].activate.action()
+  assert(b.text.lastText:gsub('\n',' ')==osdModule.fonts[i] and b.widget:GetVisibility()==0)
+  b.widget.hovered=true;b.widget.pressed=true;tick();b.widget.pressed=false;tick();b.widget.hovered=false
+  assert(snapshot.osd.fontChoice==i-1 and osdModule.new('mouse',{fs=fs}).snapshot().fontChoice==i-1,
+   'Each native font button persists and reopens its exact live renderer ID')
+  assert(osdModule.serialize(snapshot.osd):match('\n(.*)')==originalItems,'Font selection preserves every per-item value')
+ end
+ local number=snapshot.osd.items[1].size;row.plus.action();assert(snapshot.osd.items[1].size==number+1)
+ row.minus.action();assert(snapshot.osd.items[1].size==number,'Real +/- buttons are a second working mouse size path')
+ assert(menu.resources.widget:GetVisibility()==2 and menu.rowHelp.widget.Slot.anchors.Maximum.Y<=.915
+  and menu.osdProfileButtons[1].background.Slot.anchors.Maximum.Y<menu.rowHelp.widget.Slot.anchors.Minimum.Y,
+  'Resource diagnostics cannot overlay profile cards/help and help ends before the separate footer')
+ for _,r in ipairs({menu.osdRowWidgets[4],menu.osdRowWidgets[5],menu.osdRowWidgets[6]})do
+  assert(r.caption.widget.Slot.anchors.Minimum.X>r.edge.Slot.anchors.Maximum.X,
+   'Every selected inspector caption starts strictly right of the orange rule')
+ end
+ assert(menu.osdItemButtons[1].text.widget.Slot.padding.Left>=10 and menu.osdItemButtons[1].text.widget.Slot.halign==0)
+ assert(menu.osdSearch.WidgetStyle.BackgroundImageNormal.TintColor.SpecifiedColor==menu.theme.colors.row
+  and menu.osdX.foregroundColor==menu.theme.colors.text and menu.osdSearch.WidgetStyle.TextStyle.Font.Size==14,
+  'Search/coordinates use the same readable dark input treatment as other PDA numeric fields')
+ menu.opts.osd=oldAdapter;snapshot.osd=assert(osdModule.parse(original));snapshot.osd.selectedItemID=0
+ menu.nextRefresh=0;tick()
+ print('PASS actual nativeSlider/swatches/eight-font buttons, real reopen, one-save release, stale-capture cancellation and separate footer')
+end
+do
+ -- Resolve actual owned CanvasPanel/SizeBox fractions into local pixels.
+ -- Follow the documented Slate slot allocation; never borrow ancestor width
+ -- before checking whether the actual list child was arranged to fill it.
+ local saved=menu.body.geometry
+ local checked=0
+ for _,viewport in ipairs({{981,548,1.5},{1600,900,1.25},{1920,1080,2}})do
+  menu.body.geometry={width=viewport[1],height=viewport[2],scale=viewport[3],x=0,y=0}
+  for _,selection in ipairs({{1,1},{3,1},{5,3},{2,2}})do
+   menu.geometrySizes={};chooseSection(selection[1],selection[2])
+   local listRect=assertFullScrollList(menu.scroll,menu.rowList,viewport[1])
+   local width=listRect.width-16
+   for _,r in ipairs(menu.rowWidgets)do if r.root:GetVisibility()==0 then
+    local slot=r.caption.widget.Slot.anchors;local desired=r.caption.widget:GetDesiredSize()
+    local availableWidth=(slot.Maximum.X-slot.Minimum.X)*width
+    local availableHeight=(slot.Maximum.Y-slot.Minimum.Y)*(r.root.heightOverride-8)
+    assert(desired.X<=availableWidth+.001 and desired.Y<=availableHeight+.001,
+     string.format('Actual caption pixels overflow %dx%d section%d/%d row%d %s [%s]: desired%.2fx%.2f available%.2fx%.2f',viewport[1],viewport[2],selection[1],selection[2],r.index,r.caption.lastText,r.caption.captionLayout,desired.X,desired.Y,availableWidth,availableHeight))
+    assert(not r.caption.widget.wrap and r.caption.widget.clipping==1,
+     'Measured explicit linebreaks cannot acquire another asynchronous wrap below the next fixed row')
+    checked=checked+1
+   end end
+  end
+ end
+ menu.body.geometry=saved;menu.geometrySizes={};chooseSection(2,2)
+ local caption=menu.rowWidgets[4].caption
+ caption.widget.desiredUnavailable=true;caption.naturalKey=nil;caption.captionLayout=nil
+ menu.nextRefresh=0;menu:update(222.45890,pc)
+ assert(not caption.naturalKey and not caption.captionLayout,
+  'Initial zero Slate desired size cannot permanently cache estimated caption width or wrapping')
+ local measurements=caption.widget.desiredReads
+ caption.widget.desiredUnavailable=false;menu.nextRefresh=0;menu:update(222.45891,pc)
+ assert(caption.naturalKey and caption.captionLayout and caption.widget.desiredReads>measurements,
+  'The next fresh layout adopts real caption metrics after hidden first construction')
+ local function offsets()
+  local n=0;for _,w in ipairs(objects)do if w.Slot then n=n+(w.Slot.offsetWrites or 0)end end;return n
+ end
+ menu.nextRefresh=0;menu:update(222.45895,pc)
+ local before=offsets();local reads=nativeBridgeCalls
+ for i=1,4 do menu.nextRefresh=0;menu:update(222.45895+i*.000001,pc)end
+ assert(offsets()==before and nativeBridgeCalls>reads,
+  'Stable full refresh retains every native slot, while fresh ownership/input checks still run')
+ -- Exercise all four enum branches against the same owned tree. Right must
+ -- reproduce the rejected near-zero-width strip instead of being called Fill.
+ local oldAlign=menu.rowList.Slot.halign
+ for _,align in ipairs({1,2,3})do
+  menu.rowList.Slot.halign=align
+  local rect=arrangedScrollList(menu.scroll,menu.rowList,981)
+  assert(rect.width<rect.available*.2,'Nonfill CanvasPanel-backed list uses its intrinsic narrow width')
+  if align==3 then
+   local left=menu.scroll.Slot.anchors.Minimum.X*981
+   assert(math.abs(rect.x+rect.width-left-rect.available)<.001 and rect.x-left>rect.available*.8,
+    'Right3 reproduces the sliver at the far-right edge of its actual scroll clip')
+  end
+ end
+ menu.rowList.Slot.halign=oldAlign;assertFullScrollList(menu.scroll,menu.rowList,981)
+ print(string.format('PASS Slate Fill0/Right3 owned scroll allocation across3viewport/DPI cases; %dcaptions bounded, rejected far-right sliver reproduced',checked))
+end
+if arg[2]then
+ -- Optional scalar-only dump of the actual owned native-shaped widget tree.
+ -- The offline renderer consumes these same anchors/children/texts; it is not
+ -- a second product UI and provides no evidence about in-game Slate drawing.
+ local oldBody,oldOuter,oldInner=menu.body.geometry,menu.preview.geometry,menu.previewBody.geometry
+ local oldStatus,oldError=menu.status,menu.statusError
+ if arg[3]=='font'then menu.osdRowWidgets[2].activate.action();menu.scroll:SetScrollOffset(128)
+ elseif arg[3]=='top'then menu.row=4;menu.scroll:SetScrollOffset(0)
+ else menu.row=5;menu.scroll:SetScrollOffset(112)end
+ menu.status,menu.statusError='',false;menu.osdItemScroll:SetScrollOffset(0);menu.geometrySizes={}
+ local studio=osdModule.workbench();local ow,oh=studio.preview.w*1920,studio.preview.h*1080
+ local iw=math.min((ow-8)*.94,(oh-8)*.83*(16/9))
+ menu.body.geometry={width=1920,height=1080,x=0,y=0,scale=1};menu.preview.geometry={width=ow,height=oh,x=0,y=0,scale=1}
+ menu.previewBody.geometry={width=iw,height=iw/(16/9),x=0,y=0,scale=1};menu.nextRefresh=0;menu:update(222.459,pc)
+ local n=0
+ local function scalar(w,depth)
+  assert(depth<=24 and n<2500);n=n+1
+  local input=w.WidgetStyle and w.WidgetStyle.BackgroundImageNormal
+  local inputFont=w.WidgetStyle and w.WidgetStyle.TextStyle and w.WidgetStyle.TextStyle.Font
+  local v={kind=w.kind,visibility=w:GetVisibility(),text=w.text,fontSize=inputFont and inputFont.Size or w.Font and w.Font.Size,
+   color=w.foregroundColor or w.color,inputBackground=input and input.TintColor,
+   padding=w.padding,slotPadding=w.Slot and w.Slot.padding,anchors=w.Slot and w.Slot.anchors,z=w.Slot and w.Slot.z,
+    height=w.heightOverride,scroll=w.scrollOffset,clipping=w.clipping,angle=w.angle,
+    wrap=w.wrap,value=w.value,minValue=w.minValue,maxValue=w.maxValue,children={}}
+  for _,child in ipairs(w.children or{})do v.children[#v.children+1]=scalar(child,depth+1)end
+  return v
+ end
+ local function json(v)
+  if type(v)=='string'then return '"'..v:gsub('[%z\1-\31\\"]',function(c)
+   local map={['\n']='\\n',['\r']='\\r',['\t']='\\t',['"']='\\"',['\\']='\\\\'}
+   return map[c]or string.format('\\u%04x',c:byte())end)..'"'
+  elseif type(v)=='number'or type(v)=='boolean'then return tostring(v)
+  elseif type(v)=='table'then local out={}
+   if #v>0 then for _,value in ipairs(v)do out[#out+1]=json(value)end;return '['..table.concat(out,',')..']'end
+   for key,value in pairs(v)do out[#out+1]=json(key)..':'..json(value)end;return '{'..table.concat(out,',')..'}'
+  end;return 'null'
+ end
+ local f=assert(io.open(arg[2],'wb'));f:write(json({width=1920,height=1080,nativeWidgetTree=scalar(menu.root,0)}));f:close()
+ menu.body.geometry,menu.preview.geometry,menu.previewBody.geometry=oldBody,oldOuter,oldInner
+ menu.status,menu.statusError=oldStatus,oldError;menu.geometrySizes={}
+ menu.nextRefresh=0;menu:update(222.4595,pc)
+end
 local beforeItemDraft=osdWrites
 menu.rowWidgets[5].slider.captured=true;menu.rowWidgets[5].slider.value=83;menu:update(222.6,pc)
 assert(menu.rowWidgets[5].pending,'Size edit is pending on the original item')
@@ -1188,12 +1553,117 @@ chooseSection(2,2)
 -- A local OSD failure must not be replaced by an unrelated helper status.
 menu.opts.osd.execute=function()return false,'OSD write failed'end
 menu.osdRowWidgets[13].activate.action();assert(menu.feedback.lastText=='Не удалось сохранить настройки OSD.')
-chooseSection(1,1);assert(menu.preview:GetVisibility()==1 and menu.sectionTabs[2].widget:GetVisibility()==1 and menu.sectionTabs[3].widget:GetVisibility()==1)
+chooseSection(1,1);assert(menu.preview:GetVisibility()==1 and menu.sectionTabs[2].widget:GetVisibility()==0 and menu.sectionTabs[3].widget:GetVisibility()==1)
 local choice=menu.rowWidgets[1]
 local left,value,right=choice.minus.widget.Slot.anchors,choice.value.widget.Slot.anchors,choice.plus.widget.Slot.anchors
 assert(left.Maximum.X<value.Minimum.X and value.Maximum.X<right.Minimum.X and right.Minimum.X-value.Maximum.X<.02,
  'Both arrows directly bracket the displayed choice, rather than the remaining row width')
 assert(created==beforeInlineAllocations,'Scrolling, preview and settings do not allocate widgets during updates')
+-- The complete Assembly page reuses the original fifteen physical rows.
+do
+ local profileSchema=dofile('mod/Scripts/aircraft_profiles.lua')
+ snapshot.cfg.aircraftProfile=profileSchema.defaults()
+ local oldRequest=menu.opts.settings.request
+ menu.opts.settings.request=function(action,args)
+  if action~='aircraftfield'then return oldRequest(action,args)end
+  requests[#requests+1]={action=action,args=args}
+  snapshot.cfg.aircraftProfile[profileSchema.fields[args[1]+1].name]=args[3]/1000000*(args[2]==1 and -1 or 1)
+  return true,'saved'
+ end
+ for _,r in ipairs(menu.rowWidgets)do
+  r.caption.widget.desiredSize=nil;r.caption.widget.desiredUnavailable=nil
+  r.caption.naturalKey=nil;r.caption.captionLayout=nil
+ end
+ local oldGeometry=menu.body.geometry
+ menu.body.geometry={width=900,height=900,x=0,y=0,scale=1};menu.geometrySizes={}
+ chooseSection(1,2)
+ assert(#menu.pages[1].sections[2].rows==45 and #menu.rowWidgets==15 and #menu.sectionTabs==4)
+ assert(menu.rowBottomSpacer.heightOverride==30*54 and menu.rowTopSpacer:GetVisibility()==1)
+ -- Real helper/profile reloads lag the request. The thumb must not jump
+ -- through the old saved value, and mouse precision matches the preview.
+ local immediateRequest=menu.opts.settings.request
+ local queued,edits=nil,0
+ snapshot.settings.pending=false;snapshot.settings.available=true;snapshot.settings.ack=17;snapshot.settings.ackOk=true
+ menu.opts.settings.request=function(action,args)
+  edits=edits+1;queued={action=action,args=args};snapshot.settings.pending=true
+  return true,'queued'
+ end
+ local draft=menu.rowWidgets[4]
+ draft.slider.captured=true;draft.slider.value=.734567;menu:update(239,pc)
+ assert(draft.value.lastText=='0.73'and edits==0,'Dragging previews the representable step without sending edits')
+ draft.slider.captured=false;menu:update(239.01,pc)
+ assert(edits==1 and queued.args[3]==730000 and draft.value.lastText=='0.73','Release commits exactly the preview')
+ menu.nextRefresh=0;menu:update(239.2,pc)
+ assert(draft.submitted and math.abs(draft.slider.value-.73)<1e-6 and draft.value.lastText=='0.73'and edits==1,
+  'Stale saved preferences cannot repaint or resend the submitted thumb')
+ draft.slider.captured=true;draft.slider.value=.864567;menu.nextRefresh=0;menu:update(239.21,pc)
+ assert(draft.slider.value==.864567 and draft.value.lastText=='0.86'and edits==1,
+  'Refreshing an in-flight edit cannot overwrite a second native mouse capture')
+ draft.slider.captured=false;menu:update(239.22,pc)
+ assert(edits==2 and queued.args[3]==860000,'A new drag replaces the visual draft with its own quantized value')
+ snapshot.cfg.aircraftProfile['physics.bodyMassKg']=.73
+ menu.nextRefresh=0;menu:update(239.25,pc)
+ assert(draft.submitted and math.abs(draft.slider.value-.86)<1e-6 and draft.value.lastText=='0.86',
+  'An intermediate profile from the prior edit cannot repaint the newer submitted value')
+ snapshot.cfg.aircraftProfile['physics.bodyMassKg']=.86
+ snapshot.settings.pending=false;snapshot.settings.ack=18
+ menu.nextRefresh=0;menu:update(239.3,pc)
+ assert(not draft.submitted and draft.slider.value==.86,'Committed profile retires the display draft')
+ menu.opts.settings.request=function()return false,'rejected'end
+ draft.slider.captured=true;draft.slider.value=.904567;menu:update(239.31,pc)
+ draft.slider.captured=false;menu:update(239.32,pc)
+ assert(not draft.submitted and menu.statusError and draft.slider.value==.86,
+  'An immediately rejected edit shows the saved value and cannot leave a false success draft')
+ menu.opts.settings.request=immediateRequest
+ local heights={}
+ local function learn()
+  for _,r in ipairs(menu.rowWidgets)do heights[r.index]=r.root.heightOverride end
+ end
+ local function sum(a,b)
+  local total=0;for i=a,b do total=total+(heights[i]or 54)end;return total
+ end
+ learn();assert(heights[4]>54,'Actual caption measurement must produce a wrapped variable-height row')
+ local oldField=menu.rowWidgets[4];oldField.slider.value=.8
+ menu:update(240,pc);menu.scroll:SetScrollOffset(sum(1,10)+1);menu:update(240.01,pc)
+ assert(snapshot.cfg.aircraftProfile['physics.bodyMassKg']==.8,'Virtual-row reuse commits the old logical field before rebinding')
+ assert(menu.rowWidgets[1].index==10 and menu.rowTopSpacer.heightOverride==sum(1,9),
+  'Measured wrapped row heights must determine logical scroll selection and omitted top extent')
+ learn()
+ local capturedField=menu.rowWidgets[2];local heldIndex=capturedField.index
+ capturedField.slider.captured=true;menu.scroll:SetScrollOffset(sum(1,20)+1);menu:update(240.02,pc)
+ assert(capturedField.index==heldIndex,'A captured slider cannot be rebound to another profile field')
+ capturedField.slider.captured=false;menu:update(240.3,pc)
+ assert(menu.rowWidgets[1].index==20,'The scroll window advances after capture ends')
+ learn()
+ menu.row=44;pc.keys={Down=true};menu:update(240.31,pc)
+ assert(menu.row==45 and menu.rowWidgets[15].index==45 and menu.scroll.scrolledWidget==menu.rowWidgets[15].root,
+  'Keyboard navigation reaches the last logical field and scrolls its owned pooled widget')
+ learn()
+ assert(menu.rowTopSpacer.heightOverride==sum(1,30)and menu.rowBottomSpacer.heightOverride==0
+  and menu.rowTopSpacer.heightOverride+sum(31,45)==sum(1,45),'After observing all45 rows, omitted plus pooled heights equal the full exact content extent')
+ assert(menu.scroll.scrollOffset==sum(1,43),'Keyboard target remains anchored when newly measured preceding rows grow')
+ local last=menu.rowWidgets[15];last.slider.value=1.25;menu:update(240.32,pc);menu:commitSliders()
+ assert(snapshot.cfg.aircraftProfile.surface_friction==1.25,'The last virtual row dispatches its own schema field')
+ local beforeTop,beforeOffset=menu.rowTopSpacer.heightOverride,menu.scroll.scrollOffset
+ local baseTranslate=dofile('mod/Scripts/pda_text.lua').new('').translate
+ menu.opts.translate=function(value)return value=='Dry body mass (kg; excludes camera/battery)'and'Mass'or baseTranslate(value)end
+ menu.nextRefresh=0;menu:update(240.4,pc)
+ assert(menu.rowTopSpacer.heightOverride==beforeTop-(heights[4]-54)
+  and menu.scroll.scrollOffset==beforeOffset-(heights[4]-54),'Offscreen changed caption identity invalidates its old height without jumping the visible logical anchor')
+ menu.opts.translate=nil
+ menu.body.geometry={width=650,height=900,x=0,y=0,scale=1};menu.geometrySizes={}
+ menu.nextRefresh=0;menu:update(240.5,pc)
+ assert(menu.rowWidgets[1].index==31 and menu.rowTopSpacer.heightOverride==30*54,
+  'Viewport width invalidates old offscreen heights, keeps the logical anchor and estimates only unmeasured rows')
+ menu.body.geometry=oldGeometry;menu.geometrySizes={}
+ assert(created==beforeInlineAllocations,'All45 fields, wheel and keyboard navigation allocate no additional row widgets')
+ chooseSection(2,2)
+ assert(menu.rowTopSpacer:GetVisibility()==1 and menu.rowBottomSpacer:GetVisibility()==1 and menu.osdRowWidgets[5].index==5,
+  'OSD hides both spacers and retains its independent fixed inspector indices')
+ chooseSection(5,4);assert(contexts[#contexts][2]==11 and menu.sectionTabs[4].widget:GetVisibility()==0)
+ chooseSection(1,1);menu.opts.settings.request=oldRequest
+ print('PASS45 variable-height Assembly rows over15widgets, ready presets, exact measured prefix/extent, asynchronous thumb/preview agreement, anchored keyboard/identity/resize, old pending edit/capture/last field/OSD/fourth tab, zero update allocations')
+end
 menu:close();assert(contexts[#contexts][1]==false,'Closing immediately releases headless owner context')
 menu:destroy();assert(contexts[#contexts][1]==false)
 -- Installed bindings may require a colon object path or loaded CDO lookup.
@@ -1238,4 +1708,409 @@ do
   'Leaving OSD stops geometry queries and rendering on subsequent settings refreshes')
  guarded:destroy()
 end
-print('PASS native PDA ownership, bounded15 reusable rows, vertical ScrollBox/wheel/keyboard/offset retention, no pagination, relevant combat slots/no stale slider replay, Q/E capture safety, inline settings, compact OSD inspector, exact live HP point/local dimensions, measured Slate text draw/hit/outline bounds and retry/cache, DPI grab-offset drag/final release, local draft/no replay, focus/close cancellation and responsive preview size')
+-- A native IsValid() can remain true after a book/controller is recycled.
+-- Trap cached UI access instead of making those pointers conveniently invalid.
+local function watchOwned(owner,allCalls)
+ local saved,touches={},0
+ local tree=owner.pageHost.tree
+ local targets={[owner.root]=true,[owner.body]=true,[owner.pageHost.widget]=true,[tree]=true,
+  [owner.tab.widget]=true,[owner.tab.button]=true}
+ for _,widget in ipairs(objects)do if widget.outer==tree then targets[widget]=true end end
+ for widget in pairs(targets)do
+  for name in pairs(methods)do
+   if allCalls or name:match('^Set')or name=='RemoveFromParent'or name=='ForceLayoutPrepass'then
+    saved[#saved+1]={widget,name,rawget(widget,name)}
+    widget[name]=function()touches=touches+1;error('Cached native UI was touched after authority loss')end
+   end
+  end
+ end
+ return function()return touches end,function()for _,entry in ipairs(saved)do entry[1][entry[2]]=entry[3]end end
+end
+do
+ local guarded=setup();assert(guarded:update(500,pc)and guarded:requestOpen(500,pc))
+ local before=created;local touches=watchOwned(guarded,true)
+ local mimic=obj('StaleMimic');mimic.IsValid=function()error('Stale input must be dropped without querying it')end
+ guarded.inject={mimic=mimic,releaseAt=0}
+ guarded:invalidate('ClientRestart')
+ assert(touches()==0 and not guarded.root and not guarded.view and not guarded.inject,
+  'ClientRestart invalidation is pure Lua: neither owned widgets nor pending input are queried or released')
+ guarded:update(500.01,pc);guarded:requestOpen(500.02,pc)
+ local recreated=M.new(guarded.opts);recreated:update(500.2,pc)
+ assert(touches()==0 and created==before and not recreated.root,
+  'The retired graph cannot be injected again after invalidation or menu recreation')
+ recreated:invalidate('fixture cleanup')
+end
+for _,changed in ipairs({'pawn','world','controllerName','pawnName'})do
+ local guarded=setup();assert(guarded:update(501,pc)and guarded:requestOpen(501,pc))
+ local before=created;local touches=watchOwned(guarded,true)
+ if changed=='pawn'then pc.Pawn=obj('ReplacementPawn')
+ elseif changed=='world'then pc.world=obj('ReplacementWorld')
+ elseif changed=='controllerName'then pc.kind='RecycledPC'
+ else pc.Pawn.kind='RecycledPawn'end
+ guarded:update(501.01,pc)
+ assert(touches()==0 and created==before and not guarded.root,
+  'A valid but changed '..changed..' invalidates cached UI before the discovery cache or cleanup')
+end
+do
+ local guarded=setup();assert(guarded:update(502,pc)and guarded:requestOpen(502,pc))
+ local root,page,tab=guarded.root,guarded.pageHost.widget,guarded.tab.widget
+ local before=created
+ local upgrade=obj('TechnicianBook');upgrade.WidgetName=enumUpgrade;upgrade.viewport=true
+ for cycle=1,2 do
+  local now=502+cycle
+  assert(guarded:update(now,pc)) -- refresh the ordinary100ms discovery cache first
+  local touches,restore=watchOwned(guarded,true)
+  guarded.navigationPending={host=guarded.pageHost,direction=1,after=0}
+  guarded.rowWidgets[1].pending={after=0,item={},number=.5}
+  manager.OpenViews={view,upgrade}
+  assert(not guarded:update(now+.01,pc)and guarded.suspended and not guarded.active)
+  assert(touches()==0 and guarded.root==root and not guarded.navigationPending and not guarded.rowWidgets[1].pending,
+   'Separate Upgrade suspends without touching the cached PDA graph or retaining pending input')
+  restore();manager.OpenViews={view}
+  assert(guarded:update(now+.2,pc)and guarded.active and not guarded.suspended)
+  assert(guarded.root==root and guarded.pageHost.widget==page and guarded.tab.widget==tab and created==before
+   and #view.Switcher.children==8 and #view.NavigationPanel.SlotContainer.children==8,
+   'Two technician cycles resume the existing verified PDA graph without a dead tab or duplicate children')
+ end
+ guarded:destroy()
+end
+do
+ local guarded=setup();assert(guarded:update(506,pc)and guarded:requestOpen(506,pc))
+ local before=created;local touches=watchOwned(guarded,false)
+ for cycle=1,2 do
+  view.WidgetName=enumUpgrade;assert(not guarded:update(506+cycle,pc))
+  view.WidgetName=enumPDA;guarded:update(506+cycle+.2,pc);guarded:requestOpen(506+cycle+.21,pc)
+  assert(not guarded.root and touches()==0 and created==before and #view.Switcher.children==8
+   and #view.NavigationPanel.SlotContainer.children==8,
+   'A repurposed same book remains retired across repeated PDA/Upgrade context flips')
+ end
+ -- A fresh wrapper backed by the retired native graph is not a new host.
+ local old=view;old.viewport=false;view=obj('FreshPDAWrapper');view.class=old.class;view.WidgetName=enumPDA;view.viewport=true
+ for _,field in ipairs({'WidgetTree','Container','Switcher','NavigationPanel'})do view[field]=old[field]end
+ manager.OpenViews={view};callback(view);guarded:update(510,pc)
+ assert(not guarded.root and created==before and touches()==0,'Retired backing graph identity survives a fresh view wrapper')
+ view.viewport=false;view=obj('FreshPDAGraph');view.class=old.class;view.WidgetName=enumPDA;view.viewport=true
+ view.WidgetTree=obj('FreshNativeTree');view.Container=obj('FreshOverlay');view.Switcher=obj('FreshSwitcher')
+ view.NavigationPanel=obj('FreshNavigation');view.NavigationPanel.SlotContainer=obj('FreshTabs');nativePages(view)
+ manager.OpenViews={view};callback(view)
+ assert(guarded:update(510.2,pc)and guarded.root and created>before and touches()==0,
+  'A genuinely fresh native graph can attach after the retired graph without accessing its old children: '..table.concat(logs,'; ',math.max(1,#logs-4)))
+ guarded:destroy()
+end
+for _,changed in ipairs({'rootName','bodyParent','pageName','pageTree','treeRoot','tabParent','tabButton'})do
+ local guarded=setup();assert(guarded:update(511,pc)and guarded:requestOpen(511,pc))
+ local before=created;local touches=watchOwned(guarded,false)
+ if changed=='rootName'then guarded.root.kind='RecycledCanvas'
+ elseif changed=='bodyParent'then guarded.body.parent=nil
+ elseif changed=='pageName'then guarded.pageHost.widget.kind='RecycledPage'
+ elseif changed=='pageTree'then guarded.pageHost.widget.WidgetTree=obj('ReplacementPrivateTree')
+ elseif changed=='treeRoot'then guarded.pageHost.tree.RootWidget=obj('ReplacementPrivateRoot')
+ elseif changed=='tabParent'then guarded.tab.widget.parent=nil
+ else guarded.tab.widget.Button=obj('ReplacementTabButton')end
+ guarded:update(511.01,pc);guarded:update(511.2,pc)
+ assert(not guarded.root and created==before and touches()==0,
+  'Owned graph change '..changed..' abandons before refresh/setters/cleanup despite valid native host bindings')
+end
+do
+ local find=FindAllOf
+ local guarded=setup();local cdo=obj('Default__UIBaseManager')
+ cdo.HasAnyFlags=function(_,flags)return flags&0x10~=0 end
+ cdo.GetAddress=function()error('CDO manager must be discarded before identity or OpenViews access')end
+ FindAllOf=function(name)if name=='UIBaseManager'then return {cdo,manager}end;return find(name)end
+ assert(guarded:update(512,pc)and guarded.root and #guarded.managers==1 and guarded.managers[1]==manager,
+  'A CDO before the live UI manager is filtered instead of permanently blocking native PDA discovery')
+ local hud=obj('PassiveHUD');hud.WidgetName=0;hud.viewport=true
+ hud.Container=view.Container;hud.Switcher=view.Switcher;hud.NavigationPanel=view.NavigationPanel
+ manager.OpenViews={hud,view}
+ assert(guarded:update(512.2,pc)and guarded:requestOpen(512.21,pc)and guarded.active and not guarded.suspended,
+  'Passive HUD views, including lookalike child fields, coexist with the real PDA and its direct opener')
+ local foreign=obj('PreviousPlayerUpgrade');foreign.WidgetName=enumUpgrade;foreign.viewport=true
+ local foreignPC=obj('PreviousPlayer');foreign.GetOwningPlayer=function()return foreignPC end
+ manager.OpenViews={foreign,view}
+ assert(guarded:update(512.3,pc)and guarded.active and not guarded.suspended,
+  'A still-valid previous-player Upgrade book cannot block the current player PDA')
+ guarded:destroy();FindAllOf=find
+end
+-- The real technician reuses PDAView/WidgetName=PDA. Its native lock runs
+-- before our late tab insertion, so no separate Upgrade book is required.
+for _,mode in ipairs({'dialog','unknownPage'})do
+ local guarded=setup();view.Switcher:SetActiveWidgetIndex(3)
+ local upgrades=view.Switcher.children[4]
+ if mode=='dialog'then
+  upgrades.bOpenedFromDialog=true
+  for i,tab in ipairs(view.NavigationPanel.SlotContainer.children)do tab.enabled=i==4 end
+ else upgrades.bOpenedFromDialog=nil end
+ local beforeInjections=#injections
+ assert(not guarded:update(600,pc)and guarded.nativeBlocked,
+  'First technician/initializing book must not allow a late tab selection: '..mode)
+ if mode=='dialog'then
+  assert(guarded.root and not guarded.tab.widget.enabled and guarded.tab.widget.visibility==0 and not guarded.tab.button.enabled
+   and not guarded.pageHost.widget.enabled and guarded.pageHost.widget.visibility==2,
+   'First technician entry retains a visible disabled ZoneFPV label and an inaccessible page')
+  assert(created==4 and not guarded.controlsReady and not guarded.theme and not guarded.scroll,
+   'A first technician visit constructs only its native page/tree and private canvas/border, with no settings rows, fonts or OSD preview')
+  local allocations=created
+  view.NavigationPanel:MoveSelectSlotToNextSlot();view.NavigationPanel:MoveSelectSlotToPreviousSlot()
+  guarded:update(600.005,pc)
+  assert(view.Switcher:GetActiveWidgetIndex()==3 and view.NavigationPanel.directClick~='ZoneFPV'and created==allocations,
+   'Native Q/E skips the visible disabled tab and preserves the locked Upgrades page without rebuilding')
+ else assert(created==0 and not guarded.root,'An unknown page mode must not fabricate a tab')end
+ assert(not guarded:requestOpen(600.01,pc)and #injections==beforeInjections and view.Switcher:GetActiveWidgetIndex()==3,
+  'A restricted first open must not dispatch a synthetic PDA open or select another page: '..mode)
+ view.bShouldEnableNavigation=true;view.bShouldEnableClick=true;view.NavigationPanel.bShouldEnableClick=true
+ view.NavigationPanel.PrevPageHint.enabled=true;view.NavigationPanel.NextPageHint.enabled=true
+ for i,tab in ipairs(view.NavigationPanel.SlotContainer.children)do if i<=7 then tab.enabled=true end end
+ view.Switcher:SetActiveWidgetIndex(0)
+ assert(guarded:update(600.2,pc)and guarded.root)
+ for i=1,200 do if guarded.controlsReady then break end;guarded:update(600.2+i*.01,pc)end
+ assert(guarded.controlsReady and guarded.tab.widget.enabled and guarded.pageHost.widget.enabled,
+  'Ordinary PDA remains available after the first technician visit, even with an inactive dialog flag: '..mode)
+ guarded:destroy()
+end
+for _,policy in ipairs({'hints','bookNavigation','bookClicks','navigationClicks','all'})do
+ local guarded=setup()
+ if policy=='hints'or policy=='all'then view.NavigationPanel.PrevPageHint.enabled=false;view.NavigationPanel.NextPageHint.enabled=false end
+ if policy=='bookNavigation'or policy=='all'then view.bShouldEnableNavigation=false end
+ if policy=='bookClicks'or policy=='all'then view.bShouldEnableClick=false end
+ if policy=='navigationClicks'or policy=='all'then view.NavigationPanel.bShouldEnableClick=false end
+ assert(guarded:update(605,pc)and guarded.root and guarded.tab.widget.enabled and guarded.pageHost.widget.enabled,
+  'Ordinary native page=false must remain available under normal binding/presentation policy: '..policy)
+ assert(guarded:requestOpen(605.01,pc)and guarded.active and guarded:update(605.02,pc)and not guarded.nativeBlocked,
+  'Own-page selection retains the same native acknowledgement despite config flags/hints: '..policy)
+ view.Switcher:SetActiveWidgetIndex(3);view.Switcher.children[4].bOpenedFromDialog=true
+ assert(not guarded:update(605.03,pc)and guarded.nativeBlocked and not guarded.tab.widget.enabled and not guarded.pageHost.widget.enabled,
+  'Actual technician mode still revokes availability with the same config policy: '..policy)
+ guarded:invalidate('policy fixture cleanup')
+end
+do
+ local guarded=setup();assert(guarded:update(610,pc)and guarded:requestOpen(610,pc))
+ local root,page,tab=guarded.root,guarded.pageHost.widget,guarded.tab.widget
+ local before=created;local commandCount=#commands
+ local upgrades=view.Switcher.children[4];local nativeTab=view.NavigationPanel.SlotContainer.children[4]
+ local nativeEnabled,nativeVisibility=upgrades.enabled,upgrades.visibility
+ local nativeClick,nativeTabVisibility=nativeTab.bShouldEnableClick,nativeTab.visibility
+ upgrades.bOpenedFromDialog=true;view.Switcher:SetActiveWidgetIndex(3)
+ view.NavigationPanel.PrevPageHint.enabled=false;view.NavigationPanel.NextPageHint.enabled=false
+ guarded.navigationPending={host=guarded.pageHost,direction=1,after=0}
+ guarded.rowWidgets[1].pending={after=0,item={},number=.5};guarded.tab.button.hovered=true;guarded.tab.button.pressed=true
+ assert(not guarded:update(610.01,pc)and guarded.nativeBlocked and guarded.root==root and not guarded.active)
+ assert(not tab.enabled and tab.visibility==0 and not guarded.tab.button.enabled and not page.enabled and page.visibility==2,
+  'An existing owned tab stays visibly disabled while its button/page respect the native dialog lock')
+ assert(not guarded.navigationPending and not guarded.rowWidgets[1].pending and #commands==commandCount,
+  'Entering technician mode cancels deferred navigation and edits without committing or selecting')
+ assert(not guarded:requestOpen(610.02,pc)and view.Switcher:GetActiveWidgetIndex()==3)
+ view.Switcher:SetActiveWidgetIndex(7) -- A stale native click must not grant itself ordinary mode.
+ guarded.tab.button.pressed=false;guarded:update(610.03,pc)
+ assert(guarded.nativeBlocked and not tab.enabled and not page.enabled and #commands==commandCount,
+  'The last native dialog acknowledgement blocks an escaped own page; its default-false flag cannot grant access')
+ view.NavigationPanel.PrevPageHint.enabled=true;view.NavigationPanel.NextPageHint.enabled=true
+ view.Switcher:SetActiveWidgetIndex(0) -- Native reopen acknowledges ordinary mode on its current Map page.
+ assert(guarded:update(610.2,pc)and guarded.root==root and guarded.pageHost.widget==page and guarded.tab.widget==tab
+  and tab.enabled and page.enabled and created==before and #view.Switcher.children==8,
+  'Normal reopening restores only the existing owned controls without allocating or reopening the book')
+ assert(upgrades.bOpenedFromDialog and upgrades.enabled==nativeEnabled and upgrades.visibility==nativeVisibility
+  and nativeTab.bShouldEnableClick==nativeClick and nativeTab.visibility==nativeTabVisibility,
+  'Inactive old dialog flags cannot block normal PDA, and native page/tab settings remain untouched')
+ assert(guarded:requestOpen(610.21,pc)and guarded.active,'ZoneFPV is selectable again in the ordinary PDA')
+ guarded:destroy()
+end
+do
+ local guarded=setup();assert(guarded:update(620,pc)and guarded:requestOpen(620,pc))
+ local original=view;local touches=watchOwned(guarded,true);local class=original.class
+ local function freshBook(name,dialog)
+  local book=obj(name);book.class=class;book.WidgetName=enumPDA;book.viewport=true
+  book.WidgetTree=obj(name..'Tree');book.Container=obj(name..'Overlay');book.Switcher=obj(name..'Switcher')
+  book.NavigationPanel=obj(name..'Navigation');book.NavigationPanel.SlotContainer=obj(name..'Tabs');nativePages(book)
+  if dialog then
+   book.Switcher:SetActiveWidgetIndex(3);book.Switcher.children[4].bOpenedFromDialog=true
+   book.NavigationPanel.PrevPageHint.enabled=false;book.NavigationPanel.NextPageHint.enabled=false
+  end
+  return book
+ end
+ view=freshBook('TechnicianFreshBook',true);manager.OpenViews={original,view};callback(view)
+ assert(not guarded:update(620.01,pc)and guarded.nativeBlocked and guarded.view==view and guarded.root
+  and not guarded.tab.widget.enabled and guarded.tab.widget.visibility==0 and touches()==0,
+  'A current restricted book supersedes a still-valid selected old PDA before any old owned-child read')
+ view=freshBook('OrdinaryFreshBook',false);manager.OpenViews={original,view};callback(view)
+ assert(guarded:update(620.2,pc)and guarded.view==view and guarded.root and guarded.tab.widget.enabled and touches()==0,
+  'A fresh ordinary book rebinds after a technician without stale-book permission deadlock: '..table.concat(logs,'; ',math.max(1,#logs-5))..'; old touches='..touches())
+ assert(#original.Switcher.children==8 and #view.Switcher.children==8 and not view.NavigationPanel.directClick,
+  'Retired candidates cannot starve the fresh book, duplicate old children or trigger an automatic reopen/selection')
+ guarded:destroy()
+end
+-- The lightweight technician pair can later acquire its private controls in
+-- ordinary PDA mode, in bounded batches. No partial controls consume input.
+do
+ local guarded=setup();view.Switcher:SetActiveWidgetIndex(3)
+ view.Switcher.children[4].bOpenedFromDialog=true
+ assert(not guarded:update(630,pc)and created==4 and not guarded.controlsReady)
+ local root,page,tab=guarded.root,guarded.pageHost.widget,guarded.tab.widget
+ view.Switcher:SetActiveWidgetIndex(0)
+ local before=created
+ assert(guarded:update(630.2,pc)and not guarded.controlsReady and created-before<=19)
+ assert(guarded.controlBuilder and not guarded.active and guarded.body.visibility==1)
+ assert(guarded.tab.widget.enabled and guarded.pageHost.widget.enabled and guarded.loading.widget.visibility==3,
+  'Ordinary pending page remains selectable and has visible loading content outside its hidden settings body')
+ guarded.tab.button.hovered=true;guarded.tab.button.pressed=true;guarded:update(630.205,pc)
+ guarded.tab.button.pressed=false;guarded:update(630.21,pc)
+ assert(view.Switcher:GetActiveWidgetIndex()==7 and not guarded.active and view.NavigationPanel.directClick=='ZoneFPV',
+  'LMB selects the native page before deferred settings are ready without exposing partial controls')
+ assert(guarded:requestOpen(630.215,pc)and not guarded.active,'Partial settings do not process controls before completion')
+ view.Switcher:SetActiveWidgetIndex(3)
+ before=created;local pending=guarded.controlBuilder
+ for i=1,5 do assert(not guarded:update(630.22+i*.01,pc))end
+ assert(created==before and guarded.controlBuilder==pending and not guarded.active,
+  'A technician interruption pauses construction without touching or replacing its private control continuation')
+ view.Switcher:SetActiveWidgetIndex(0)
+ local frames=0
+ repeat
+  frames=frames+1;before=created
+  assert(guarded:update(631+frames*.01,pc))
+  assert(created-before<=19,'Each main-state PDA phase constructs at most one complete row (nineteen widgets) per EngineTick')
+ until guarded.controlsReady or frames>=200
+ assert(guarded.controlsReady and not guarded.controlBuilder and frames>1 and frames<200)
+ assert(guarded.loading.widget.visibility==2,'Completed controls replace the temporary loading label')
+ assert(guarded.root==root and guarded.pageHost.widget==page and guarded.tab.widget==tab,
+  'Deferred controls complete inside the original safe page/tab pair without native selection or duplicates')
+ assert(guarded:requestOpen(634,pc)and guarded.active and guarded.previewInput and guarded.rowWidgets[15])
+ guarded:destroy()
+end
+-- A departed host cannot resume a suspended private widget constructor.
+do
+ local guarded=setup();view.Switcher:SetActiveWidgetIndex(3);view.Switcher.children[4].bOpenedFromDialog=true
+ assert(not guarded:update(640,pc));view.Switcher:SetActiveWidgetIndex(0);assert(guarded:update(640.2,pc))
+ assert(guarded.controlBuilder and not guarded.controlsReady)
+ local touches=watchOwned(guarded,true);local before=created
+ guarded:invalidate('deferred construction fixture retired')
+ assert(not guarded.controlBuilder and not guarded.root and touches()==0 and created==before,
+  'Invalidation discards the suspended constructor with zero reads or cleanup calls through its old widgets')
+end
+do
+ local guarded=setup();view.Switcher:SetActiveWidgetIndex(3);view.Switcher.children[4].bOpenedFromDialog=true
+ assert(not guarded:update(650,pc)and created==4)
+ local sliderPath='/Script/UMG.Slider';missingUMG[sliderPath]=true
+ view.Switcher:SetActiveWidgetIndex(0)
+ local before=created
+ assert(guarded:update(650.2,pc)and created==before and guarded.nextControlBuild and not guarded.controlBuilder)
+ local probes=globalSearches
+ for i=1,10 do assert(guarded:update(650.2+i*.1,pc))end
+ assert(created==before and globalSearches==probes,'Missing deferred UMG classes use a five-second retry, not scans/allocations each frame')
+ missingUMG[sliderPath]=nil
+ for i=1,200 do guarded:update(656+i*.01,pc);if guarded.controlsReady then break end end
+ assert(guarded.controlsReady,'A later-loaded primitive class recovers the original ordinary PDA graph')
+ guarded:destroy()
+end
+do
+ local guarded=setup();view.viewport=false;view.ownerPending=true;manager.OpenViews={}
+ assert(not guarded:update(700,pc))
+ local beforeSearches=globalSearches
+ assert(not guarded:update(705.1,pc))
+ assert(globalSearches-beforeSearches==1,'Periodic reseed first reconciles one manager search')
+ beforeSearches=globalSearches;assert(not guarded:update(705.21,pc))
+ assert(globalSearches-beforeSearches==1,'Next bounded discovery callback runs only one global native view fallback')
+ beforeSearches=globalSearches;assert(not guarded:update(705.32,pc))
+ assert(globalSearches-beforeSearches==1,'Third bounded discovery callback runs only one Blueprint view fallback')
+ local oldManager=manager;manager=obj('ReplacementManager');manager.OpenViews={view};view.viewport=true;view.ownerPending=false
+ assert(guarded:update(710.2,pc)and guarded.root,'Manager reconciliation recovers a fresh native view without construction notifications')
+ oldManager.dead=true;guarded:destroy()
+ nativeSeed=false;blueprintSeed=false
+ guarded=setup();view.viewport=false;manager.OpenViews={}
+ assert(not guarded:update(715,pc))
+ nativeSeed=true;view.viewport=true
+ assert(not guarded:update(720.1,pc),'Manager missing a viewport book does not invent completeness')
+ assert(guarded:update(720.21,pc)and guarded.root,'Periodic global view fallback recovers a late viewport PDA omitted from OpenViews without notifications')
+ guarded:destroy();nativeSeed=true
+ guarded=setup();view.viewport=false;manager.OpenViews=nil
+ assert(not guarded:update(720,pc))
+ beforeSearches=globalSearches;assert(not guarded:update(725.1,pc))
+ assert(globalSearches-beforeSearches==1,'Unreadable manager still starts with one periodic manager search')
+ beforeSearches=globalSearches;assert(not guarded:update(725.21,pc))
+ assert(globalSearches-beforeSearches==1,'Unreadable manager preserves bounded native view fallback')
+ beforeSearches=globalSearches;assert(not guarded:update(725.32,pc))
+ assert(globalSearches-beforeSearches==1,'Unreadable manager preserves bounded Blueprint view fallback')
+ guarded:destroy()
+ guarded=setup();view.viewport=false;manager.OpenViews={}
+ assert(not guarded:update(700,pc))
+ local before=nativeBridgeCalls
+ for i=1,99 do assert(not guarded:update(700+i*.001,pc))end
+ assert(nativeBridgeCalls==before,'Closed PDA skipped frames must inspect no native graph/controller object')
+ guarded:update(700.101,pc)
+ assert(nativeBridgeCalls>before,'Closed PDA still probes at its bounded 100ms deadline')
+ guarded:destroy()
+ local function idleCalls(hz)
+  local g=setup();view.viewport=false;manager.OpenViews={};g:update(800,pc)
+  local first=nativeBridgeCalls
+  for i=1,hz do g:update(800+i/hz,pc)end
+  local calls=nativeBridgeCalls-first;g:destroy();return calls
+ end
+ local sparse,dense=idleCalls(100),idleCalls(1000)
+ assert(dense>0 and dense<=sparse*1.25,'Closed PDA native cost must follow elapsed probe deadlines rather than frame count')
+ print(string.format('PASS closed PDA 100ms pure-Lua skips; native calls over1s at100Hz=%d at1000Hz=%d',sparse,dense))
+ guarded=setup();view.viewport=false;manager.OpenViews={};guarded:update(900,pc)
+ before=nativeBridgeCalls;view.viewport=true;manager.OpenViews={view};callback(view)
+ assert(guarded:update(900.001,pc)and guarded.root and nativeBridgeCalls>before,
+  'A native construction observer wakes a closed PDA inside its idle window')
+ assert(guarded:requestOpen(900.002,pc)and guarded.active)
+ for i=1,50 do
+  before=nativeBridgeCalls;assert(guarded:update(900.002+i*.001,pc)and nativeBridgeCalls>before,
+   'Active native PDA input/liveness must run on every EngineTick')
+ end
+ view.viewport=false;manager.OpenViews={};assert(not guarded:update(901,pc))
+ before=nativeBridgeCalls;local oldInjections=#injections
+ assert(guarded:requestOpen(901.001,pc)and nativeBridgeCalls>before and #injections>oldInjections,
+  'Explicit F6 request bypasses the closed PDA gate and dispatches the native opener immediately')
+ guarded:destroy()
+ print('PASS native observer and F6 wake idle PDA immediately; active UI remains responsive every frame')
+end
+assert(rejectedBridgeCalls==0,'All UObject methods/factories must execute on the registered main EngineTick state')
+do
+ local guarded=setup(nil,true)
+ assert(guarded.opts.synchronousControls==false and guarded:update(1000,pc)and created==4
+  and not guarded.theme and not guarded.controlsReady,
+  'Production first-open constructs only the genuine page/tab pair, not every editor widget in the same callback')
+ assert(guarded:requestOpen(1000.001,pc)and not guarded.active and view.Switcher:GetActiveWidgetIndex()==7,
+  'The real page acknowledges selection while its owned controls prepare')
+ local root,page=guarded.root,guarded.pageHost.widget
+ local frames=0;local maximum=0
+ repeat
+  frames=frames+1;local before=created
+  guarded:update(1000.001+frames/60,pc)
+  assert(not guarded.updateError,'Cold phase '..frames..': '..table.concat(logs,'; ',math.max(1,#logs-5)))
+  maximum=math.max(maximum,created-before)
+  assert(created-before<=19,'Every cold construction callback stays within one existing complete row phase')
+  if frames==3 then
+   local phase=guarded.controlPreparation
+   view.Switcher:SetActiveWidgetIndex(3);view.Switcher.children[4].bOpenedFromDialog=true
+   before=created;assert(not guarded:update(1000.002+frames/60,pc)and created==before and guarded.controlPreparation==phase,
+    'A technician page interrupts class/resource preparation before any continuation is advanced')
+   view.Switcher.children[4].bOpenedFromDialog=false;view.Switcher:SetActiveWidgetIndex(0)
+  end
+ until guarded.controlsReady or frames==200
+ assert(guarded.controlsReady and frames>20 and frames<200 and guarded.root==root and guarded.pageHost.widget==page
+  and not guarded.active and view.Switcher:GetActiveWidgetIndex()==0,
+  'Cold preparation retains its exact native host and cannot reopen a page the user left while loading')
+ assert(guarded:requestOpen(1004,pc)and guarded.active)
+ local count=created;for i=1,20 do guarded:update(1004+i*.01,pc)end
+ assert(created==count,'Later ordinary opens and live updates reuse the complete controls')
+ guarded:destroy()
+ guarded=setup(nil,true);guarded:update(1010,pc)
+ assert(guarded.controlPreparation and not guarded.controlBuilder)
+ local touches=watchOwned(guarded,true);count=created
+ guarded:invalidate('cold preparation owner retired')
+ assert(not guarded.controlPreparation and not guarded.controlBuilder and not guarded.root and touches()==0 and created==count,
+  'Pure abandonment discards pending resource preparation without invoking any old native object')
+ print(string.format('PASS default cold PDA phased preparation, dialog pause, navigation away and pure abandonment; phases=%d maxwidgets=%d',frames,maximum))
+end
+do
+ local guarded=setup(nil,true);guarded:update(1100,pc)
+ local now=1100
+ while not guarded.controlBuilder do now=now+.01;guarded:update(now,pc)end
+ local builder=guarded.controlBuilder;local index=builder.index;local clock=0
+ guarded.opts.clock=function()local value=clock;clock=clock+.004;return value end
+ local before=created;now=now+.01;guarded:update(now,pc)
+ assert(builder.index==index+1 and created-before<=19 and guarded.loading.lastText:match('%d+%%'),
+  'An already-costly phase defers the exact next phase and exposes finite progress, without widening the nineteen-widget bound')
+ guarded:destroy()
+ print('PASS cold constructor exact continuation under soft3msclock guard and explicit bounded progress')
+end
+print('PASS native PDA ownership, reusable controls/OSD, context invalidation, first-open technician restrictions, inactive dialog flags and fresh-book recovery')

@@ -218,6 +218,8 @@ function M.new(view,options)
     function theme:button(widget,active,hovered)
         return pcall(function()
             assert(valid(widget),'PDA control unavailable')
+            self.styledButtons=self.styledButtons or{}
+            if self.styledButtons[widget]then return end
             -- The installed Lua UFunction bridge uses a fixed 0x200-byte
             -- parameter buffer. FButtonStyle exceeds it: SetStyle corrupts
             -- its stack before pcall can catch anything. Edit only small
@@ -235,6 +237,43 @@ function M.new(view,options)
             -- UButton's color also modulates its child text. Keep it neutral;
             -- each owned label receives its final readable palette directly.
             set(widget,'SetColorAndOpacity',self.colors.modulation)
+            self.styledButtons[widget]=true
+        end)
+    end
+    function theme:colorBytes(value)
+        assert(type(value)=='table','Invalid swatch')
+        for i=1,3 do assert(type(value[i])=='number'and value[i]>=0 and value[i]<=255,'Invalid swatch channel')end
+        return srgb(value[1],value[2],value[3])
+    end
+    function theme:editable(widget)
+        return pcall(function()
+            assert(valid(widget),'PDA text input unavailable')
+            -- FEditableTextBoxStyle also exceeds the bridge's parameter buffer.
+            -- Change only this newly constructed control's own small fields.
+            local style=assert(read(widget,'WidgetStyle'),'PDA editable style unavailable')
+            if style then
+                for _,state in ipairs({'BackgroundImageNormal','BackgroundImageHovered','BackgroundImageFocused','BackgroundImageReadOnly'})do
+                    local brush=read(style,state)
+                    if brush then brush.TintColor={SpecifiedColor=self.colors.row,ColorUseRule=0}end
+                end
+                style.ForegroundColor={SpecifiedColor=self.colors.text,ColorUseRule=0}
+                style.BackgroundColor={SpecifiedColor=self.colors.modulation,ColorUseRule=0}
+                for _,field in ipairs({'FocusedForegroundColor','ReadOnlyForegroundColor'})do
+                    if read(style,field)~=nil then style[field]={SpecifiedColor=self.colors.text,ColorUseRule=0}end
+                end
+                local font=read(read(style,'TextStyle'),'Font')or read(style,'Font')
+                if font then
+                    local source=self.bodyFont or self.font
+                    for _,field in ipairs({'FontObject','TypefaceFontName'})do
+                        local value=read(source,field);if value~=nil then font[field]=value end
+                    end
+                    font.Size=14
+                end
+            end
+            -- The reflected scalar text setter updates an already-created
+            -- Slate input too. Its backgrounds reference these OWN brushes;
+            -- UEditableTextBox has no reflected SetBackgroundColor function.
+            call(widget,'SetForegroundColor',self.colors.text)
         end)
     end
     function theme:page(widget,fallback)

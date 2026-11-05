@@ -25,8 +25,10 @@ function M.update(state,pawn,enabled,controller,system)
         if valid(pawn) then state.pawn=pawn;state.damage=pawn.bCanBeDamaged end
     end
     if not valid(state.pawn) or not valid(controller) or not valid(system) then return false end
-    if state.applied==nil and not enabled then state.applied=false;return false end
-    if state.applied==enabled and (not enabled or not changed) then return false end
+    -- OFF is an explicit choice too: native player/faction switches can
+    -- survive a Lua reload or ClientRestart. Reconcile once for each current
+    -- pawn instead of assuming an unobserved initial native state is off.
+    if state.applied==enabled and not changed then return false end
     -- Both commands are used because different Stalker 2 builds expose the
     -- player and faction damage switches differently. Property write is a fallback.
     for _,command in ipairs(M.commands(enabled)) do

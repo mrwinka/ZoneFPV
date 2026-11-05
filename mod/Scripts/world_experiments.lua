@@ -4,6 +4,7 @@ local M={}
 local here=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
 M.pickup=dofile(here..'artifact_pickup.lua')
 local artifactSettings=dofile(here..'artifact_settings.lua')
+local anomalyDamageSettings=dofile(here..'anomaly_damage_settings.lua')
 local constructionObservers={}
 local liveAPI
 local function invoke(o,k,...)
@@ -640,26 +641,29 @@ function M.new(system,log,root)
         local p=cameraPosition(s);if not p then return g end
         before=before or p
         local fraction=0
+        local damageOn=opts.droneHP==true and opts.anomalyDamage==true
         local candidates=nearby(g,before,p,9000)
         g.performance.hazardCandidates=#candidates
         for _,e in ipairs(candidates)do
             if e.type==3 and not e.expired and not e.suspended then
                 local center=e.center;local r=e.radius or 2
                 local d=distance(center,p);local outer=math.max(12,r*3)
-                local inside=opts.anomalyDamage and M.insideFraction(before,p,center,r*100) or 0
+                local inside=damageOn and M.insideFraction(before,p,center,r*100) or 0
                 if (d<=outer or inside>0) and self:current(s,e.actor)then
                     if opts.anomalyInterference then
                         local strength=math.max(0,1-math.max(0,d-r)/(outer-r))
                         g.anomalyInterference=math.max(g.anomalyInterference,strength*95)
                     end
-                    if opts.anomalyDamage then
+                    if damageOn then
                         if d<=r then g.anomalyDamageRate=math.min(120,g.anomalyDamageRate+40)end
                         fraction=fraction+inside
                     end
                 end
             end
         end
-        g.anomalyDamageAmount=math.min(3,fraction)*40*math.max(0,math.min(.1,dt or 0))
+        local multiplier=anomalyDamageSettings.value(opts.anomalyDamageMultiplier)
+        g.anomalyDamageRate=g.anomalyDamageRate*multiplier
+        g.anomalyDamageAmount=math.min(3,fraction)*40*math.max(0,math.min(.1,dt or 0))*multiplier
         g.performance.hazardsMs=(self.clock()-started)*1000
         return g
     end

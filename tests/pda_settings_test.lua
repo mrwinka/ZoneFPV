@@ -118,6 +118,90 @@ assert(errors:snapshot().status=='Подключите пульт в режим�
 assert(errors:request('audio',{20}));errors:update(time)
 ack=errors.pending.id;errorState({[6]=0,[20]=hex('! ')})
 assert(errors:snapshot().status=='Не удалось применить','Empty marked cause still has a useful fallback')
+
+-- A transient request-file failure previously discarded an accepted aircraft
+-- edit. Exercise the real client with bounded in-memory publication faults.
+local function publicationHarness(failures,ambiguous)
+    local h={time=10,epoch=1700000000000,sequence=10,files={},attempts={},failures=failures,ambiguous=ambiguous}
+    h.client=M.new('',{clock=function()return h.time end,epoch=function()return h.epoch end,
+        read=function(path)return h.files[path]end,
+        write=function(path,value)
+            if path=='pda-settings-request.txt'then
+                local denied=h.failures==true or type(h.failures)=='number'and h.failures>0
+                if type(h.failures)=='number'and h.failures>0 then h.failures=h.failures-1 end
+                h.attempts[#h.attempts+1]={time=h.time,value=value,denied=denied}
+                if denied then if h.ambiguous then h.files[path]=value end;return false end
+            end
+            h.files[path]=value;return true
+        end})
+    function h:state(changes)
+        changes=changes or {};self.sequence=changes.sequence or self.sequence+1
+        self.files['pda-settings-state.txt']=string.format(
+            '1 %d %.0f %.0f %.0f 1 %d -1 0 0 0 0 0 -1 0 0 20 0 1048576 4f4b 0\nP 0\nB 0 0 0 0 0 0 0 0\nL - - - - - - - -\nM 0 0 0 0 0 0 0 0\nA 0 0 0 0 0 0 0 0\n1 %d\n',
+            self.sequence,self.epoch,changes.session or self.client.session,changes.ack or 0,
+            changes.eligible==false and 0 or 1,self.sequence)
+    end
+    function h:step(delta,changes)
+        self.time=self.time+delta;if changes~=false then self:state(changes)end;self.client:update(self.time)
+    end
+    function h:start(section,kind,args)
+        self.client:setContext(true,section or 12);self:state();self.client:update(self.time)
+        assert(self.client:request(kind or 'aircraftfield',args or {60,0,371234}))
+        self.client:update(self.time)
+    end
+    return h
+end
+do
+    local h=publicationHarness(1);h:start()
+    local pending=assert(h.client.pending,'Accepted aircraft edit survives one transient publication failure')
+    assert(h.client:snapshot().pending and not h.client.localError)
+    assert(h.client:request('aircraftfield',{61,0,200000}))
+    assert(h.client:request('aircraftfield',{61,0,300000})and #h.client.queue==1,'Queued edits retain coalescing behind publication retry')
+    h:step(.02);assert(#h.attempts==1,'Retry is paced, not one attempt per high-frequency update')
+    h:step(.04)
+    assert(#h.attempts==2 and h.client.pending==pending and h.client.pending.id==pending.id)
+    assert(h.attempts[1].value==h.attempts[2].value,'Retry keeps the exact frozen session/id/epoch/domain/value frame')
+    h:step(.06,{ack=pending.id})
+    assert(h.client.pending and h.client.pending.args[1]==61 and h.client.pending.args[3]==300000,'Latest queued edit follows the acknowledged publication')
+    assert(h.client.pending.id>pending.id)
+    print('PASS aircraft publication one-shot recovery, frozen ID/frame, pacing and queued coalescing')
+end
+do
+    local h=publicationHarness(true);h:start();local started=h.time
+    for _=1,7 do h:step(.05)end
+    assert(not h.client.pending and #h.client.queue==0 and h.client:snapshot().status=='Не удалось применить','Persistent publication failure ends with a visible failure within the 0.3s budget')
+    assert(#h.attempts<=7)
+    for _,attempt in ipairs(h.attempts)do assert(attempt.time-started<=.300001,'No publication attempt beyond the bounded deadline')end
+    local attempts=#h.attempts;h.failures=0;h:step(1)
+    assert(#h.attempts==attempts and not h.files['pda-settings-request.txt'],'Recovered filesystem cannot replay an expired edit')
+    assert(h.client:snapshot().status=='Не удалось применить','Unrelated later helper success cannot hide publication failure')
+    print('PASS persistent publication deadline and no late replay')
+end
+do
+    for _,mode in ipairs({'close','domain','ineligible','session','stale','restart','rewind'})do
+        local h=publicationHarness(true);h:start();h.failures=0
+        if mode=='close'then h.client:setContext(false,0);h:step(.1)
+        elseif mode=='domain'then h.client:setContext(true,13);h:step(.1)
+        elseif mode=='ineligible'then h:step(.06,{eligible=false})
+        elseif mode=='session'then h:step(.06,{session=h.client.session+1})
+        elseif mode=='stale'then h:step(.8,false)
+        elseif mode=='restart'then h:step(.06,{sequence=1})
+        else h.time=h.time-.01;h.client:update(h.time)end
+        assert(not h.client.pending and #h.client.queue==0 and #h.attempts==1,'No publication retry after '..mode)
+        h:step(.1);assert(#h.attempts==1,'No later replay after '..mode)
+    end
+    print('PASS publication retry cancels on context/session/eligibility/stale/restart/clock boundaries')
+end
+do
+    local h=publicationHarness(1,true);h:start();local id=h.client.pending.id
+    assert(h.files['pda-settings-request.txt'],'Ambiguous first failure may already have published')
+    h:step(.06,{ack=id})
+    assert(not h.client.pending and #h.attempts==1 and not h.client.localError,'Fresh matching ACK wins before another ambiguous write attempt')
+    local discrete=publicationHarness(1);discrete:start(9,'capture',{5})
+    assert(not discrete.client.pending and discrete.client.localError)
+    discrete.failures=0;discrete:step(.1);assert(#discrete.attempts==1,'Discrete capture keeps its no-retry contract')
+    print('PASS ambiguous publication ACK deduplicates and discrete actions do not retry')
+end
 if arg and arg[1]then
     local file=assert(io.open(arg[1],'r'));local data=file:read('*a');file:close()
     local actual=assert(M.parse(data),'Production C++ state fixture must parse in actual Lua client')

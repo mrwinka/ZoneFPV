@@ -42,7 +42,7 @@ local trajectories={
 }
 local function near(actual,expected) assert(math.abs(actual-expected)<1e-9,tostring(actual)..' ~= '..tostring(expected)) end
 for mode,expected in pairs(trajectories) do
-    for _,preset in ipairs({0.5,2,4}) do
+    for _,preset in ipairs({2,4}) do
         local c=setmetatable({flight_mode=mode,speed_preset=preset},{__index=base})
         local s=f.new({x=2,y=-3,z=100},23)
         for i=1,480 do
@@ -55,5 +55,5 @@ for mode,expected in pairs(trajectories) do
         near(s.thrust,expected[preset][7])
     end
 end
-print('PASS nine pre-cleanup trajectories preserve modes, speed, rotation and slope collisions')
+print('PASS six retained 2x/4x trajectories preserve modes, speed, rotation and slope collisions')
 print('PASS Angle leveling/bank, Acro preservation, 3D forward/center/reverse thrust, bindings, 8-axis packets')

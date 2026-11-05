@@ -198,7 +198,9 @@ cm.ModifierList=array(m,fresh)
 guard.update(s,20.001,sys)
 local oldGuard=s.visualGuard
 guard.restore(s)
-assert(removed==4 and not next(handlers) and not m.disabled and m.Alpha==.9 and not fresh.disabled and fresh.Alpha==.7)
+assert(removed==2 and handlers['/Script/Engine.PlayerCameraManager:StartCameraFade']
+ and handlers['/Script/Engine.PlayerCameraManager:SetManualCameraFade']
+ and not m.disabled and m.Alpha==.9 and not fresh.disabled and fresh.Alpha==.7)
 fade({get=function()error('expired camera must never be read')end})
 enable.post({get=function()error('expired modifier must never be read')end})
 assert(not oldGuard.active)
@@ -287,7 +289,7 @@ for i=1,32 do
 end
 assert(s.visualGuard.materialCount==32 and extra[29].scalar==0 and extra[30].scalar==.7 and extra[32].scalar==.7)
 guard.restore(s)
-assert(removed==5 and concussion.scalar==.33 and blinking.scalar==.42 and hdrBlinking.scalar==.52)
+assert(removed==3 and concussion.scalar==.33 and blinking.scalar==.42 and hdrBlinking.scalar==.52)
 for i=1,29 do assert(extra[i].scalar==.1)end
 materialCallback({get=function()error('expired material context must never be inspected')end})
 assert(unrelatedMaterial.scalar==.7 and scans==1,'one initial MID lookup per flight')

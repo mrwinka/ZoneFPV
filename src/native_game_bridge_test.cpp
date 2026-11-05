@@ -177,6 +177,8 @@ int main() {
     assert(MH_RemoveHook(reinterpret_cast<void*>(&scalarIndexFixture))==MH_OK);
     assert(MH_Uninitialize()==MH_OK);
     relationLevel=&relationFixture;factionName=&factionFixture;factionParent=&parentFixture;
+    metadataProfile=&metadataLegacyProfile;
+    metadataImage=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     MetadataRow factionRow;
     collectFactionNames(1,factionRow);
     assert(factionRow.count==2 && factionRow.names[0]==111 && factionRow.names[1]==222);

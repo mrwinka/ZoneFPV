@@ -9,6 +9,7 @@
 -- direct C++ attacks.
 local M={}
 local here=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
+local teleport=dofile(here..'drone_collision.lua').teleport
 M.nativeBridge=dofile(here..'native_bridge.lua')
 M.aggression=dofile(here..'drone_aggression.lua')
 M.buttstockGuard=dofile(here..'buttstock_guard.lua')
@@ -44,8 +45,13 @@ local function position(s)
     return {X=p.x*100,Y=p.y*100,Z=p.z*100}
 end
 local function emit(g,message) if g.log then g.log('Drone combat: '..message) end end
+local function damageEnabled(g)
+    -- The durability checkbox is the master, including queued native/Blueprint
+    -- attacks and anomaly callers. Subfeatures must never turn it back on.
+    return g and g.enabled and g.damageOptions and g.damageOptions.droneHP==true
+end
 local function queueHit(g,kind,amount)
-    if g.broken then return end
+    if not damageEnabled(g) or g.broken then return end
     local t=os.clock()
     local queue=g.pendingHits
     local last=queue[#queue]
@@ -163,7 +169,7 @@ local function parkProxy(g)
     a.reactionStopped=true
     a.pawn:SetActorEnableCollision(false)
     local target={X=a.position.X,Y=a.position.Y,Z=a.position.Z-5000}
-    a.pawn:K2_SetActorLocation(target,false,{},true);a.lastPosition=target
+    teleport(a.pawn,target);a.lastPosition=target
 end
 local function clearAggression(g)
     if g.aggression then
@@ -189,7 +195,7 @@ local function restoreProxy(g)
     if valid(a.pawn) then
         -- Returning the body before enabling its original collision prevents an
         -- overlap at the drone location from affecting the returned character.
-        restore('position',function() a.pawn:K2_SetActorLocation(a.position,false,{},true) end)
+        restore('position',function() teleport(a.pawn,a.position) end)
         if valid(a.capsule) then
             if a.collisionMode~=nil then restore('capsule collision',function() a.capsule:SetCollisionEnabled(a.collisionMode) end) end
         end
@@ -233,7 +239,7 @@ local function setupProxy(s,g)
     else g.hitbox='original player collision' end
     p:SetActorEnableCollision(true)
     local target=position(s)
-    p:K2_SetActorLocation(target,false,{},true)
+    teleport(p,target)
     a.lastPosition=target
     if g.aggression then g.aggression:activate()end
     g.reactionReady=true
@@ -249,8 +255,9 @@ end
 function M.start(s,opts,system,log)
     if s.combat then return s.combat end
     opts=opts or {}
-    local g={enabled=not not (opts.droneHP or opts.reaction or opts.anomalyDamage),health=100,
-        broken=false,reaction=not not opts.reaction,reactionReady=false,anomalyDamage=not not opts.anomalyDamage,
+    local g={enabled=opts.droneHP==true,damageOptions=opts,health=100,
+        broken=false,reaction=opts.reaction==true and opts.carrier~=false,reactionReady=false,
+        reactionRequested=opts.reaction==true,carrier=opts.carrier~=false,anomalyDamage=opts.anomalyDamage==true,
         time=0,hits=0,log=log,pendingHits={}}
     s.combat=g
     if g.reaction then g.buttstockGuard=M.buttstockGuard.new(s,system,log)end
@@ -264,9 +271,22 @@ function M.start(s,opts,system,log)
     end
     return g
 end
+function M.configure(s,opts)
+    local g=s.combat;if not g then return end
+    opts=opts or {}
+    if g.enabled~=(opts.droneHP==true)then
+        -- Native counters are cumulative. On a master transition consume the
+        -- next receipt only as a baseline, so time spent OFF cannot replay.
+        g.discardNativeDelta=true;g.pendingHits={}
+    end
+    g.damageOptions=opts;g.enabled=opts.droneHP==true
+    g.anomalyDamage=opts.anomalyDamage==true;g.carrier=opts.carrier~=false
+    if not g.enabled then g.pendingHits={}end
+    return g
+end
 function M.damage(s,amount,reason)
     local g=s.combat
-    if not g or not g.enabled or g.broken or not finite(amount) or amount<=0 then return 0 end
+    if not damageEnabled(g) or g.broken or not finite(amount) or amount<=0 then return 0 end
     local old=g.health
     g.health=math.max(0,g.health-amount)
     g.lastDamage=reason or 'damage'
@@ -282,7 +302,7 @@ function M.impact(s,normalSpeed,normalZ,multiplier)
     local g=s.combat
     local safeSpeed=finite(normalZ) and normalZ>=0.55 and 5 or 3
     if not finite(multiplier) or multiplier<0 or multiplier>5 then multiplier=2 end
-    if not g or not g.enabled or not finite(normalSpeed) or normalSpeed<=safeSpeed or multiplier==0 then return 0 end
+    if not damageEnabled(g) or not finite(normalSpeed) or normalSpeed<=safeSpeed or multiplier==0 then return 0 end
     -- Count one impact rather than every substep against the same wall. Damage
     -- follows normal kinetic impact speed; glancing/tangential speed is ignored.
     if g.lastImpact and g.time-g.lastImpact<0.18 then return 0 end
@@ -294,12 +314,17 @@ end
 function M.update(s,opts,dt,now)
     local g=s.combat or M.start(s,opts,nil)
     opts=opts or {}
-    g.enabled=not not (opts.droneHP or opts.reaction or opts.anomalyDamage)
-    g.anomalyDamage=not not opts.anomalyDamage
+    M.configure(s,opts)
     if finite(dt) and dt>0 then g.time=g.time+math.min(dt,0.1) end
     -- Reaction state changes require re-entry, so proxy ownership cannot be
     -- shared mid-flight with the existing underground streaming anchor.
     local a=g.proxy
+    if a and not g.carrier then
+        local ok,err=pcall(restoreProxy,g)
+        if not ok then emit(g,'alternate carrier restore: '..tostring(err))end
+        g.reaction=false;g.failure='alternate mode keeps the player at the entry position'
+        return g
+    end
     if not a or not g.reactionReady then return g end
     if not valid(a.pawn) or a.pawn~=s.pawn then
         local ok,err=pcall(restoreProxy,g)
@@ -313,13 +338,14 @@ function M.update(s,opts,dt,now)
     local target=a.reactionStopped and {X=a.position.X,Y=a.position.Y,Z=a.position.Z-5000} or position(s)
     local old=a.lastPosition
     if not old or (target.X-old.X)^2+(target.Y-old.Y)^2+(target.Z-old.Z)^2>=5^2 then
-        a.pawn:K2_SetActorLocation(target,false,{},true);a.lastPosition=target
+        teleport(a.pawn,target);a.lastPosition=target
     end
     if not finite(now) then now=g.time end
     if g.aggression then g.aggression:update(s,now)end
     if g.nativeReceiver and g.directNativeReady then
         local ok,delta,err=pcall(g.nativeReceiver.update,g.nativeReceiver,dt)
         if ok and delta then
+            local discardDamage=g.discardNativeDelta;g.discardNativeDelta=false
             g.directNativeCalls=(g.directNativeCalls or 0)+delta.incoming
             g.nativeEvents=(g.nativeEvents or 0)+delta.hits
             g.feedbackEvents=(g.feedbackEvents or 0)+delta.hits
@@ -330,7 +356,7 @@ function M.update(s,opts,dt,now)
                 if count==nil and delta.source==12 then count=delta.hits end
                 g.buttstockGuard:hit(count)
             end
-            if not g.broken and delta.hits>0 then
+            if damageEnabled(g) and not discardDamage and not g.broken and delta.hits>0 then
                 g.hits=g.hits+delta.hits
                 M.damage(s,delta.amount,'incoming native attack')
                 emit(g,'direct native attack observed; calls='..tostring(g.directNativeCalls)..' attacks='..tostring(g.nativeEvents)..
@@ -346,7 +372,7 @@ function M.update(s,opts,dt,now)
     -- Callbacks enqueue primitive data only. All drone mutation happens in the
     -- existing game-thread update, never inside a feedback callback.
     local pending=g.pendingHits;g.pendingHits={}
-    if #pending>0 then
+    if damageEnabled(g) and #pending>0 then
         for _,hit in ipairs(pending) do
             if hit.kind=='melee' and g.buttstockGuard then g.buttstockGuard:hit(1)end
             if g.broken then break end

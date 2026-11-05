@@ -1,6 +1,6 @@
-param([Parameter(Mandatory=$true)][string]$GameRoot)
+﻿param([Parameter(Mandatory=$true)][string]$GameRoot)
 $ErrorActionPreference='Stop'
-if(Get-Process Stalker2-Win64-Shipping -ErrorAction SilentlyContinue){throw 'Close the game first.'}
+if(Get-Process -Name @('Stalker2','Stalker2-Win64-Shipping','Stalker2-WinGDK-Shipping') -ErrorAction SilentlyContinue){throw 'Close the game first.'}
 $game=(Resolve-Path -LiteralPath $GameRoot).Path
 if(!(Test-Path -LiteralPath (Join-Path $game 'Stalker2\Binaries\Win64\Stalker2-Win64-Shipping.exe'))){throw 'Invalid game folder.'}
 function Assert-ChildPath([string]$Path,[string]$Parent,[string]$Leaf){
@@ -24,7 +24,7 @@ $list=Assert-ChildPath (Join-Path $mods 'mods.txt') $mods 'mods.txt'
 if(Test-Path -LiteralPath $list){$text=[IO.File]::ReadAllText($list);$text=$text -replace '(?m)^\s*ZoneFPV\s*:\s*\d+','ZoneFPV : 0';[IO.File]::WriteAllText($list,$text,[Text.UTF8Encoding]::new($false))}
 $packageDirectory=[IO.Path]::GetFullPath((Join-Path $game 'Stalker2\Content\Paks\~mods'))
 # Exact leaf allowlist also works if only a companion PAK remains installed.
-foreach($packageName in @('ZoneFPV_Armament_P.pak','ZoneFPV_PlayerScent_P.pak')){
+foreach($packageName in @('ZoneFPV_Armament_P.pak','ZoneFPV_PlayerScent_P.pak','ZoneFPVThermalStalker2-Windows-NewContent.pak','ZoneFPVThermalStalker2-Windows-NewContent.ucas','ZoneFPVThermalStalker2-Windows-NewContent.utoc')){
     $packageTarget=Assert-ChildPath (Join-Path $packageDirectory $packageName) $packageDirectory $packageName
     if(Test-Path -LiteralPath $packageTarget){
         $checkedPackage=Assert-ChildPath (Resolve-Path -LiteralPath $packageTarget).Path $packageDirectory $packageName

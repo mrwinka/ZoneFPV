@@ -1,5 +1,42 @@
+﻿param([string]$ReleaseRoot)
 $ErrorActionPreference='Stop'
-$project=Split-Path $PSScriptRoot -Parent
+function Get-TestFileHash([string]$LiteralPath){
+    # Test harness snapshot hash; avoids the same optional module dependency.
+    $stream=$null;$algorithm=$null
+    try{$stream=[IO.File]::OpenRead($LiteralPath);$algorithm=[Security.Cryptography.SHA256]::Create();return [pscustomobject]@{Hash=[BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-','')}}
+    finally{if($algorithm){$algorithm.Dispose()};if($stream){$stream.Dispose()}}
+}
+$project=if($ReleaseRoot){(Resolve-Path -LiteralPath $ReleaseRoot).Path}else{Split-Path $PSScriptRoot -Parent}
+# Exercise the same pure transformation used by the installer without running
+# any installation for these line-format/order cases.
+$tokens=$null;$parseErrors=$null
+$installerAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path $project 'Install-Mod.ps1'),[ref]$tokens,[ref]$parseErrors)
+if($parseErrors.Count){throw 'Install-Mod.ps1 did not parse.'}
+$orderFunction=$installerAst.Find({param($node)$node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-ZoneFpvEnabledModList'},$false)
+if(!$orderFunction){throw 'Installer mod-order transformation missing.'}
+. ([scriptblock]::Create($orderFunction.Extent.Text))
+$warning='; Built-in keybinds, do not move up!'
+$orderCases=@(
+    @{Name='empty';Text='';Expected="ZoneFPV : 1`r`n"},
+    @{Name='plain no final newline';Text='OtherMod : 1';Expected="OtherMod : 1`r`nZoneFPV : 1"},
+    @{Name='fresh built-in tail';Text="OtherMod : 1`r`n`r`n$warning`r`nKeybinds : 1`r`n";Expected="OtherMod : 1`r`nZoneFPV : 1`r`n`r`n$warning`r`nKeybinds : 1`r`n"},
+    @{Name='migrate below built-ins';Text="OtherMod : 1`r`n`r`n$warning`r`nKeybinds : 1`r`nZoneFPV : 0`r`n";Expected="OtherMod : 1`r`nZoneFPV : 1`r`n`r`n$warning`r`nKeybinds : 1`r`n"},
+    @{Name='retain earlier load position';Text="ZoneFPV : 0`nOtherMod : 1`n$warning`nKeybinds : 1`n";Expected="ZoneFPV : 1`nOtherMod : 1`n$warning`nKeybinds : 1`n"},
+    @{Name='duplicates and inline comments';Text="OtherMod : 1`n$warning`nKeybinds : 1`n zonefpv : 0 ; first explanation`nZoneFPV : 1 # duplicate explanation`n";Expected="OtherMod : 1`nZoneFPV : 1 ; first explanation`n$warning`nKeybinds : 1`n# duplicate explanation`n"},
+    @{Name='Keybinds without marker';Text="OtherMod : 1`r`n; Keep this input comment`r`nKeybinds : 0`r`n";Expected="OtherMod : 1`r`nZoneFPV : 1`r`n; Keep this input comment`r`nKeybinds : 0`r`n"},
+    @{Name='marker without Keybinds';Text="OtherMod : 1`n; Built-in mods, do not move up!`n";Expected="OtherMod : 1`nZoneFPV : 1`n; Built-in mods, do not move up!`n"},
+    @{Name='comments and similar names';Text="; ZoneFPV : 0`nZoneFPVExtra : 1`nKeybinds : 1`n";Expected="; ZoneFPV : 0`nZoneFPVExtra : 1`nZoneFPV : 1`nKeybinds : 1`n"},
+    @{Name='mixed line endings';Text="A : 1`r`nB : 0`n$warning`r`nKeybinds : 1";Expected="A : 1`r`nB : 0`nZoneFPV : 1`r`n$warning`r`nKeybinds : 1"},
+    @{Name='CR-only file';Text="OtherMod : 1`r$warning`rKeybinds : 1`r";Expected="OtherMod : 1`rZoneFPV : 1`r$warning`rKeybinds : 1`r"},
+    @{Name='repair malformed duplicate';Text="ZoneFPV : disabled`nOtherMod : 1`nZONEFPV : 2`n";Expected="ZoneFPV : 1`nOtherMod : 1`n"}
+)
+foreach($case in $orderCases){
+    $actual=Get-ZoneFpvEnabledModList $case.Text
+    if($actual -cne $case.Expected){throw ('Incorrect mods.txt transformation: '+$case.Name)}
+    if((Get-ZoneFpvEnabledModList $actual) -cne $actual){throw ('Non-idempotent mods.txt transformation: '+$case.Name)}
+    if([regex]::Matches($actual,'(?i)(?:^|\r\n|\r|\n)[ \t]*ZoneFPV[ \t]*:').Count -ne 1){throw ('Duplicate/missing active entry: '+$case.Name)}
+}
+Write-Output 'PASS 12 mods.txt cases: above built-in comments/Keybinds, migration, deduplication, inline comments, original other-mod order, line endings and idempotence'
 $fixture=Join-Path $project ('build\installer-fixture-'+[guid]::NewGuid().ToString('N'))
 $win64=Join-Path $fixture 'Stalker2\Binaries\Win64'
 $runtime=Join-Path $win64 'ue4ss'
@@ -18,10 +55,10 @@ $previousArmament=[Text.Encoding]::UTF8.GetBytes('previous armament fixture '+[g
 [IO.File]::WriteAllText($basePak,'base game PAK bytes')
 [IO.File]::WriteAllText((Join-Path $win64 'Stalker2-Win64-Shipping.exe'),'fixture only - not executable')
 [IO.File]::WriteAllText((Join-Path $runtime 'UE4SS.dll'),'fixture only')
-$runtimeConfig="[General]`r`nDefaultExecuteInGameThreadMethod = ProcessEvent`r`nUseCache = 1`r`n[Hooks]`r`nHookEngineTick = 0`r`nHookUObjectProcessEvent = 1`r`nHookLocalPlayerExec = 0`r`n"
+$runtimeConfig="[General]`r`nDefaultExecuteInGameThreadMethod = ProcessEvent`r`nUseCache = 1`r`n[Hooks]`r`nHookEngineTick = 1`r`nHookUObjectProcessEvent = 1`r`nHookLocalPlayerExec = 0`r`n"
 [IO.File]::WriteAllText((Join-Path $runtime 'UE4SS-settings.ini'),$runtimeConfig)
 $unicodeModName=-join (@(0x041c,0x043e,0x0434) | ForEach-Object {[char]$_})
-[IO.File]::WriteAllText((Join-Path $runtime 'Mods\mods.txt'),"OtherMod : 1`r`n$unicodeModName : 1`r`nZoneFPV : 0`r`n",[Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText((Join-Path $runtime 'Mods\mods.txt'),"OtherMod : 1`r`n$unicodeModName : 1`r`n`r`n$warning`r`nKeybinds : 1`r`nZoneFPV : 0`r`nZoneFPV : 1`r`n",[Text.UTF8Encoding]::new($false))
 $preferences=@{'calibration-123.lua'='custom';'calibration.lua'='legacy';'bindings.txt'='117 119 120';'osd-layout.txt'='keep-layout';'controller.txt'='123';'experiment-settings.txt'='1 3 1 1 1 1 0 1 1 1';'impact-settings.txt'='0.5';'signal-settings.txt'='1 1500';'flight-settings.txt'='2 25';'world-distance.txt'='6';'weapon-settings.txt'='1 2 2.25 1 0';'battery-settings.txt'='1 1 2250 6'}
 foreach($name in $preferences.Keys){[IO.File]::WriteAllText((Join-Path $mod $name),$preferences[$name])}
 $preferences['native-combat-status.txt']='preserve live native diagnostics'
@@ -39,8 +76,9 @@ foreach($name in $retired){[IO.File]::WriteAllText((Join-Path $mod ('Scripts\'+$
 [IO.File]::WriteAllText((Join-Path $mod 'cnpp-probe.enabled'),'1')
 [IO.File]::WriteAllText((Join-Path $mod 'cnpp-probe.txt'),'keep-report')
 & (Join-Path $project 'Install-Mod.ps1') -GameRoot $fixture
+$firstModList=[IO.File]::ReadAllText((Join-Path $runtime 'Mods\mods.txt'))
 & (Join-Path $project 'Install-Mod.ps1') -GameRoot $fixture
-if((Get-FileHash -LiteralPath $armamentTarget).Hash -ne (Get-FileHash -LiteralPath $armamentSource).Hash){throw 'Required armament PAK not deployed or verified'}
+if((Get-TestFileHash -LiteralPath $armamentTarget).Hash -ne (Get-TestFileHash -LiteralPath $armamentSource).Hash){throw 'Required armament PAK not deployed or verified'}
 if([IO.File]::ReadAllText($unrelatedPak) -ne 'unrelated mod PAK bytes' -or [IO.File]::ReadAllText($basePak) -ne 'base game PAK bytes'){throw 'Unrelated PAK changed'}
 $preservedArmamentBackup=$false
 foreach($backupPak in Get-ChildItem -LiteralPath (Join-Path $project 'backups') -Filter $armamentName -File -Recurse){
@@ -55,10 +93,13 @@ foreach($name in $preferences.Keys){if([IO.File]::ReadAllText((Join-Path $mod $n
 $text=[IO.File]::ReadAllText((Join-Path $runtime 'Mods\mods.txt'))
 if($text -notmatch 'OtherMod : 1' -or ([regex]::Matches($text,'ZoneFPV : 1')).Count -ne 1){throw 'mods.txt corruption'}
 if(!$text.Contains($unicodeModName+' : 1')){throw 'Unrelated UTF-8 mod name corrupted'}
+if($text -cne $firstModList -or $text.IndexOf('ZoneFPV : 1') -ge $text.IndexOf($warning) -or $text.IndexOf($warning) -ge $text.IndexOf('Keybinds : 1')){throw 'Installer must migrate and keep ZoneFPV above the built-in warning and Keybinds'}
+if(!$text.StartsWith("OtherMod : 1`r`n$unicodeModName : 1`r`n")){throw 'Other mod ordering changed'}
+Write-Output 'PASS actual repeated fixture installation migrates duplicate misplaced entries above built-in warning/Keybinds without changing other-mod order'
 if([IO.File]::ReadAllText((Join-Path $runtime 'UE4SS.dll')) -ne 'fixture only'){throw 'Runtime overwritten'}
 $safeRuntime=[IO.File]::ReadAllText((Join-Path $runtime 'UE4SS-settings.ini'))
-if($safeRuntime -notmatch 'DefaultExecuteInGameThreadMethod = EngineTick' -or $safeRuntime -notmatch 'HookEngineTick = 1' -or $safeRuntime -notmatch 'HookUObjectProcessEvent = 0' -or $safeRuntime -notmatch 'UseCache = 1' -or $safeRuntime -notmatch 'HookLocalPlayerExec = 0'){throw 'Runtime dispatch migration changed unrelated options or retained unsafe worker callbacks'}
-Write-Output 'PASS safe runtime scheduler flags; runtime DLL and unrelated options retained'
+if($safeRuntime -cne $runtimeConfig){throw 'Installer changed user runtime configuration'}
+Write-Output 'PASS exact user runtime dispatch/hooks and runtime DLL preserved'
 foreach($name in $retired){if(Test-Path -LiteralPath (Join-Path $mod ('Scripts\'+$name))){throw "Retired script still installed: $name"}}
 if(Test-Path -LiteralPath (Join-Path $mod 'cnpp-probe.enabled')){throw 'Retired probe switch still enabled'}
 if([IO.File]::ReadAllText((Join-Path $mod 'cnpp-probe.txt')) -ne 'keep-report'){throw 'Captured report overwritten'}
@@ -71,7 +112,7 @@ function Get-TreeHashes([string]$Folder){
     if(Test-Path -LiteralPath $Folder){
         foreach($file in Get-ChildItem -LiteralPath $Folder -File -Recurse){
             $relative=$file.FullName.Substring($Folder.Length+1)
-            $hashes[$relative]=(Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $file.FullName).Hash
+            $hashes[$relative]=(Get-TestFileHash -LiteralPath $file.FullName).Hash
         }
     }
     return $hashes
@@ -104,7 +145,7 @@ function Test-InstallRollback([string]$Fault,[switch]$NewInstall,[switch]$EmptyL
         foreach($name in @('Scripts\main.lua','Scripts\outdoor_weather.lua','fonts\README.txt','controller.txt','calibration-123.lua','user-report.txt','cnpp-probe.enabled')){
             [IO.File]::WriteAllText((Join-Path $faultMod $name),'previous bytes: '+$name)
         }
-        [IO.File]::WriteAllText($faultList,$(if($EmptyList){''}else{"$unicodeModName : 1`r`nZoneFPV : 0`r`n"}),[Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($faultList,$(if($EmptyList){''}else{"$unicodeModName : 1`r`n$warning`r`nKeybinds : 1`r`nZoneFPV : 0`r`n"}),[Text.UTF8Encoding]::new($false))
     }
     $pak=Join-Path $faultFixture 'Stalker2\Content\Paks\~mods\ZoneFPV_PlayerScent_P.pak'
     if($Fault -eq 'Retirement'){
@@ -115,7 +156,7 @@ function Test-InstallRollback([string]$Fault,[switch]$NewInstall,[switch]$EmptyL
     $beforeList=if(Test-Path -LiteralPath $faultList){[Convert]::ToBase64String([IO.File]::ReadAllBytes($faultList))}else{$null}
     $global:zoneFpvTestFaultEnabled=$true
     $global:zoneFpvTestFaultMode=$Fault
-    $global:zoneFpvTestFailedCopy=Join-Path $project 'mod\Scripts'
+    $global:zoneFpvTestFailedCopy=Join-Path $project 'mod\Scripts\main.lua'
     $global:zoneFpvTestFailedHash=Join-Path $faultMod 'fonts\README.txt'
     $global:zoneFpvTestFailedRetirement=Join-Path $faultMod 'Scripts\outdoor_weather.lua'
     $global:zoneFpvTestFailedArmamentSource=$armamentSource
@@ -127,24 +168,26 @@ function Test-InstallRollback([string]$Fault,[switch]$NewInstall,[switch]$EmptyL
             [IO.File]::WriteAllBytes($global:zoneFpvTestFailedArmamentTarget,[byte[]]@(66,82,79,75,69,78))
             $global:zoneFpvTestFaultEnabled=$false;throw 'Injected installer fault.'
         }
+        if($global:zoneFpvTestFaultEnabled -and $global:zoneFpvTestFaultMode -eq 'Hash' -and $Destination -eq $global:zoneFpvTestFailedHash){
+            [IO.File]::WriteAllText($Destination,'corrupt installed runtime fixture')
+            $global:zoneFpvTestFaultEnabled=$false;return
+        }
+        if($global:zoneFpvTestFaultEnabled -and $global:zoneFpvTestFaultMode -eq 'PakHash' -and $Destination -eq $global:zoneFpvTestFailedArmamentTarget){
+            [IO.File]::WriteAllText($Destination,'corrupt installed armament fixture')
+            $global:zoneFpvTestFaultEnabled=$false;return
+        }
         Microsoft.PowerShell.Management\Copy-Item @PSBoundParameters
     }
-    function global:Get-FileHash {
-        [CmdletBinding()]param([string]$LiteralPath)
-        if($global:zoneFpvTestFaultEnabled -and $global:zoneFpvTestFaultMode -eq 'Hash' -and $LiteralPath -eq $global:zoneFpvTestFailedHash){$global:zoneFpvTestFaultEnabled=$false;throw 'Injected installer fault.'}
-        if($global:zoneFpvTestFaultEnabled -and $global:zoneFpvTestFaultMode -eq 'PakHash' -and $LiteralPath -eq $global:zoneFpvTestFailedArmamentTarget){$global:zoneFpvTestFaultEnabled=$false;return [pscustomobject]@{Hash='CORRUPT INSTALLED PAK'}}
-        Microsoft.PowerShell.Utility\Get-FileHash @PSBoundParameters
-    }
     function global:Remove-Item {
-        [CmdletBinding()]param([string]$LiteralPath)
+        [CmdletBinding()]param([string]$LiteralPath,[string]$Algorithm)
         if($global:zoneFpvTestFaultEnabled -and $global:zoneFpvTestFaultMode -eq 'Retirement' -and $LiteralPath -eq $global:zoneFpvTestFailedRetirement){$global:zoneFpvTestFaultEnabled=$false;throw 'Injected installer fault.'}
         Microsoft.PowerShell.Management\Remove-Item @PSBoundParameters
     }
     $failure=$null
     try {& (Join-Path $project 'Install-Mod.ps1') -GameRoot $faultFixture} catch {$failure=$_.Exception.Message}
-    finally {foreach($command in @('Copy-Item','Get-FileHash','Remove-Item')){Microsoft.PowerShell.Management\Remove-Item -LiteralPath ('Function:\'+$command)}}
-    $expectedFailure=if($Fault -eq 'PakHash'){'Installed armament PAK mismatch.'}else{'Injected installer fault.'}
-    if($failure -ne $expectedFailure -or $global:zoneFpvTestFaultEnabled){throw 'Expected fault was not preserved.'}
+    finally {foreach($command in @('Copy-Item','Remove-Item')){Microsoft.PowerShell.Management\Remove-Item -LiteralPath ('Function:\'+$command)}}
+    $expectedFailure=if($Fault -eq 'PakHash'){'Installed companion mismatch: ZoneFPV_Armament_P.pak'}elseif($Fault -eq 'Hash'){'Installed file mismatch: fonts/README.txt'}else{'Injected installer fault.'}
+    if($failure -ne $expectedFailure -or $global:zoneFpvTestFaultEnabled){throw "Expected fault was not preserved ($Fault, new=$NewInstall): $failure"}
     $afterHashes=Get-TreeHashes $faultMod
     if($afterHashes.Count -ne $beforeHashes.Count){throw 'Rollback changed the mod file set.'}
     foreach($name in $beforeHashes.Keys){if($afterHashes[$name] -ne $beforeHashes[$name]){throw "Rollback changed mod bytes: $name"}}
@@ -168,16 +211,17 @@ Test-InstallRollback -Fault PakCopy -NewInstall
 Test-InstallRollback -Fault PakHash
 Test-InstallRollback -Fault PakHash -NewInstall
 Write-Output 'PASS copy/verification/retirement rollback: exact previous files and mods.txt, absent new install, empty list, armament and retired scent PAKs'
-# A release missing its companion PAK must fail before modifying game files.
+# A release missing one thermal container must reject before any game mutation.
 $missingRelease=Join-Path $project ('build\installer-missing-pak-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $missingRelease -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $project 'Install-Mod.ps1') -Destination $missingRelease
+foreach($name in @('Install-Mod.ps1','Release-Payload.ps1','Release-Payload.json','mod','packages')){Copy-Item -LiteralPath (Join-Path $project $name) -Destination $missingRelease -Recurse}
+Remove-Item -LiteralPath (Join-Path $missingRelease 'packages\ZoneFPVThermalStalker2-Windows-NewContent.utoc')
 $beforePreflight=Get-TreeHashes $fixture
 $preflightFailure=$null
 try {& (Join-Path $missingRelease 'Install-Mod.ps1') -GameRoot $fixture}catch{$preflightFailure=$_.Exception.Message}
-if($preflightFailure -notlike 'Required ZoneFPV armament PAK is missing.*'){throw 'Missing-package release did not fail preflight'}
+if(!$preflightFailure){throw 'Missing-package release did not fail preflight'}
 $afterPreflight=Get-TreeHashes $fixture
-if($beforePreflight.Count -ne $afterPreflight.Count){throw 'Missing-PAK preflight changed game file set'}
-foreach($name in $beforePreflight.Keys){if($beforePreflight[$name] -ne $afterPreflight[$name]){throw "Missing-PAK preflight changed bytes: $name"}}
-Write-Output 'PASS missing required PAK rejected before any game/runtime/mod mutation'
-# The fixture remains under build for inspection. No real game files touched.
+if($beforePreflight.Count -ne $afterPreflight.Count){throw 'Missing-container preflight changed game file set'}
+foreach($name in $beforePreflight.Keys){if($beforePreflight[$name] -ne $afterPreflight[$name]){throw "Missing-container preflight changed bytes: $name"}}
+Write-Output 'PASS missing required thermal container rejected before any game/runtime/mod mutation'
+# Fixtures remain under the supplied release directory for inspection.

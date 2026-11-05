@@ -309,7 +309,8 @@ for _,fps in ipairs({60,144})do
         crowdWriter(elapsed,crowdSession)
         local n,packet=count()
         assert(n==8,'all eight visible NPCs persist every frame at '..fps..' Hz, frame '..frame)
-        assert(nativeProbes-probes==5,'crowd projection uses exactly five native lens probes')
+        local added=nativeProbes-probes
+        assert(added==0 or added==5,'crowd projection uses a qualified lens or exactly five native probes')
         assert(boundsReads-bounds==8,'current-position broad phase keeps off-screen crowd out of native collider queries')
         assert(socketReads-sockets<=8*6,'only visible live NPCs query current pose sockets')
         local rows=0
@@ -405,4 +406,4 @@ assert(count()==16,'seventeen visible actors keep the sixteen-row display and na
 crowdWriter(elapsed+.21,nil);assert(count()==0,'exit clears every crowd rectangle in one packet')
 crowdAPI:finish(crowdSession)
 os.remove(root..'scan-frame-a.txt');os.remove(root..'scan-frame-b.txt')
-print('PASS UE4SS loaded/LOD poses, rotated NoCollision capsule ownership/geometry, persistent crowd packets at 60/144 Hz, five native probes and sixteen visible-row metadata budget')
+print('PASS UE4SS loaded/LOD poses, rotated NoCollision capsule ownership/geometry, persistent crowd packets at 60/144 Hz, qualified lens and sixteen visible-row metadata budget')

@@ -5,9 +5,421 @@ local M={}
 local recovery
 local recoverySeconds=5
 local here=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
+-- BEGIN FPV SENSORY GUARD
+local sensoryGuard=(function()
+-- Rendering is excluded at the exact native blendable consumer, after the
+-- game's camera processors. Never race native code by rewriting WB weights.
+local M={}
+local here=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
+local context=dofile(here..'owner_context.lua')
+local root=here..'../'
+local tokenCounter=0
+local targets={
+ {label='CNPP memory',path='/Game/_Stalker_2/Materials/PostProcess/Archanomaly/MI_Archianomaly_Proto_Inst.MI_Archianomaly_Proto_Inst'},
+ {label='Faraday interference',path='/Game/_Stalker_2/Materials/PostProcess/Faraday/PPI_Faraday.PPI_Faraday'},
+}
+local eventPath='/Game/_STALKER2/Audio/WwiseAudio/Events/DLC-1/AudioScatterer/AS_IronForest/SFX_AS_IronForest_FaradayDetails_2D.SFX_AS_IronForest_FaradayDetails_2D'
+local audioObserverAttempted,audioObserverReady,liveSensory=false,false,nil
+local function call(o,k,...)
+ local ok,v=pcall(function(...)return o[k](o,...)end,...);if ok then return v end
+end
+local function field(o,k)local ok,v=pcall(function()return o[k]end);if ok then return v end end
+local function valid(o)return call(o,'IsValid')==true and call(o,'HasAnyFlags',0x18030)~=true end
+local function finite(v)return type(v)=='number'and v==v and math.abs(v)<math.huge end
+local function uint(v,max)return finite(v)and v%1==0 and v>=0 and v<=(max or 0x1fffffffffffff)end
+local function stamp(o)
+ if not valid(o)then return end
+ local c=call(o,'GetClass');local a,n=call(o,'GetAddress'),call(o,'GetFName')
+ if not uint(a)or a==0 or not n or not valid(c)then return end
+ return {address=a,name=n,class=call(c,'GetAddress')}
+end
+local function matches(id,o)
+ if not id or not valid(o)or call(o,'GetAddress')~=id.address then return false end
+ local c=call(o,'GetClass')
+ return valid(c)and call(c,'GetAddress')==id.class and call(o,'GetFName')==id.name
+end
+-- Fixed resident assets/default libraries are process-wide; a flight is not
+-- a reason to repeat the same global registry walk. Never cache world actors,
+-- local MIDs or any write authority. Revalidate identity AND the full package
+-- path: address/class/leaf-name reuse alone cannot retain path authority. On
+-- reuse, keep identity-qualified fixed assets without a timed registry walk;
+-- every hit still validates identity and full display path. Retry absent
+-- assets after half a second so late loading cannot become permanent negative.
+local residentAssets,residentCount={},0
+function M.resident(path,now,allowed,newParent)
+ local function current()return not allowed or allowed()end
+ if type(path)~='string'or type(StaticFindObject)~='function'or not current()then return end
+ if not finite(now)then now=os.clock()end
+ local entry=residentAssets[path]
+ if entry and finite(now)and now>=entry.at then
+  if entry.object and matches(entry.id,entry.object)
+   and call(entry.object,'GetFullName')==entry.full
+   and(not newParent or matches(entry.id,newParent))then
+   if current()then return entry.object end;return
+  elseif not entry.object and now<entry.at+.5 and not newParent then return end
+ end
+ if not current()then return end
+ local ok,object=pcall(StaticFindObject,path)
+ if not current()then return end
+ if not ok then return end -- API errors are not evidence of asset absence.
+ local id=stamp(object)
+ if id and(not uint(id.class)or id.class==0)then id=nil end
+ local full=id and call(object,'GetFullName')
+ -- StaticFindObject performed the exact path lookup. GetFullName is an opaque
+ -- identity display: retail UE4SS may use "Object /Package:Leaf" instead of
+ -- "Class /Package.Leaf". Retain and compare it on reuse, never parse it as
+ -- the lookup path or reject a valid result before publishing its cache.
+ if type(full)~='string'then id=nil end
+ if not current()then return end
+ if (id or not valid(object))and finite(now)and(entry or residentCount<64)then
+  if not entry then residentCount=residentCount+1 end
+  residentAssets[path]={at=now,object=id and object or nil,id=id,full=full}
+ end
+ -- Older wrappers without a complete identity retain the uncached path.
+ if current()then return object end
+end
+local function address(o)return valid(o)and call(o,'GetAddress')or nil end
+local function same(a,b)return a and b and address(a)==address(b)end
+local function current(g,s)
+ if not g or not g.active or not s or s.sensoryGuard~=g then return false end
+ local ok,v=pcall(context.matchesCurrent,g.context,s.pc)
+ return ok and v and matches(g.pcmID,field(s.pc,'PlayerCameraManager'))
+  and g.active and s.sensoryGuard==g
+end
+local function live(g)return g and g.active and g.session and g.session.sensoryGuard==g end
+local function audioCurrent(g)
+ return matches(g.audioID,g.audioEvent)and matches(g.audioOuterID,g.audioOuter)
+  and same(call(g.audioEvent,'GetOuter'),g.audioOuter)
+end
+local function exactAudioDisplay(g,o,full,kind,path,classPath)
+ if not live(g)then return false end
+ if full==kind..' '..path then return true end
+ if full~='Object '..path:gsub('%.',':')then return false end
+ -- Retail's generic Object prefix carries no class name. Retain the exact
+ -- native asset/package class restriction separately for notification input.
+ local c=call(o,'GetClass');if not live(g)then return false end
+ if not valid(c)or not live(g)then return false end
+ local name=call(c,'GetFullName')
+ return live(g)and(name=='Class '..classPath or name=='Object '..classPath:gsub('%.',':'))
+end
+local function captureAudio(g,a)
+ if not live(g)or not valid(a)then return false end
+ local full=call(a,'GetFullName')
+ if not live(g)then return false end
+ if full==nil or full==''then return nil end
+ if not exactAudioDisplay(g,a,full,'AkAudioEvent',eventPath,'/Script/AkAudio.AkAudioEvent')or not live(g)then return false end
+ local outer=call(a,'GetOuter')
+ if not live(g)or not valid(outer)then return nil end
+ local outerName=call(outer,'GetFullName')
+ if outerName==nil or outerName==''then return nil end
+ if not exactAudioDisplay(g,outer,outerName,'Package',eventPath:match('^(.-)%.'),'/Script/CoreUObject.Package')or not live(g)then return false end
+ if not live(g)then return false end
+ local id,outerID=stamp(a),stamp(outer)
+ if not live(g)or not id or not outerID then return nil end
+ g.audioEvent=a;g.audioID=id;g.audioOuter=outer;g.audioOuterID=outerID
+ g.audioQueue={};g.audioOverflow=nil
+ return true
+end
+local function prepareAudioObserver()
+ if audioObserverAttempted then return end
+ audioObserverAttempted=true
+ if type(NotifyOnNewObject)~='function'then return end
+ audioObserverReady=pcall(NotifyOnNewObject,'/Script/AkAudio.AkAudioEvent',function(a)
+  -- Construction can be on a loading thread. Queue only; no UObject reads,
+  -- clock queries or bindings here. Classification belongs to EngineTick.
+  local g=liveSensory
+  if live(g)then
+   if #g.audioQueue<16 then g.audioQueue[#g.audioQueue+1]={object=a,tries=0,at=g.now}
+   else g.audioOverflow=true end
+  end
+ end)
+end
+local function discoverAudio(g,now)
+ if now<(g.nextAudioDiscovery or 0)and #g.audioQueue==0 then return end
+ g.nextAudioDiscovery=now+.5
+ if audioCurrent(g)then return end
+ g.audioEvent=nil;g.audioID=nil;g.audioOuter=nil;g.audioOuterID=nil
+ -- Consume at most two short-lived notification wrappers per existing tick.
+ local queued=math.min(2,#g.audioQueue)
+ for _=1,queued do
+  local item=table.remove(g.audioQueue,1);if not item then break end
+  if finite(item.at)and now>=item.at and now-item.at<=1 then
+   local accepted=captureAudio(g,item.object)
+   if not live(g)then return end
+   if accepted then return end
+   item.tries=item.tries+1
+   if accepted==nil then
+    if item.tries<3 then g.audioQueue[#g.audioQueue+1]=item else g.audioOverflow=true end
+   end
+  else g.audioOverflow=true end
+ end
+ -- One registry lookup covers assets loaded before this flight. A successful
+ -- class notification replaces recurring negative global searches thereafter.
+ if g.audioLookupDone and audioObserverReady and not g.audioOverflow then return end
+ if now<(g.nextAudioLookup or 0)or type(StaticFindObject)~='function'then return end
+ g.audioLookupDone=true
+ local ok,a=pcall(M.resident,eventPath,now,function()return live(g)end)
+ if not live(g)then return end
+ if ok and captureAudio(g,a)then return end
+ -- Unsupported notifications retain bounded recovery, without a permanent
+ -- half-second negative lookup on an optional audio asset.
+ g.audioLookupDelay=math.min(10,(g.audioLookupDelay or .5)*2)
+ g.nextAudioLookup=now+g.audioLookupDelay
+end
+local function readStatus()
+ local f=io.open(root..'sensory-status.txt','rb');if not f then return nil,'native status absent'end
+ local text=f:read(512);local extra=f:read(1);f:close()
+ if extra then return nil,'native status over limit'end
+ local t={};for part in (text or ''):gmatch('%S+')do t[#t+1]=part end
+ if #t~=15 or t[1]~='ZFPVS1'then return nil,'native status format'end
+ for i=2,15 do t[i]=tonumber(t[i]);if not finite(t[i])then return nil,'native status number'end end
+ for i=2,13 do if not uint(t[i])then return nil,'native status integer'end end
+ if t[2]>1 or t[3]>1 or t[4]==0 or t[11]>255 or t[12]>2 or t[13]>3 or t[7]>t[6]then return nil,'native status range'end
+ return {ready=t[2]==1,active=t[3]==1,pid=t[4],token=t[5],matched=t[6],suppressed=t[7],
+  invalid=t[8],expired=t[9],threadRejected=t[10],code=t[11],count=t[12],mask=t[13]}
+end
+local function writeControl(text)
+ local f,why=io.open(root..'sensory-control.txt','wb');if not f then return nil,why end
+ local ok=f:write(text);local closed=f:close()
+ if not ok or not closed then return nil,'native control write'end
+ return true
+end
+local function nativeClient()
+ local client={functions={}}
+ function client:open()
+  if self.pid then return true end
+  if type(package.loadlib)~='function'then return nil,'package.loadlib unavailable'end
+  for _,name in ipairs({'init','arm','tick','poll','disarm'})do
+   local fn,why=package.loadlib(root..'ZoneFPVSensory.dll','zonefpv_sensory_'..name)
+   if type(fn)~='function'then return nil,why or 'native export unavailable'end
+   self.functions[name]=fn
+  end
+  os.remove(root..'sensory-status.txt') -- never accept a previous process report
+  local ok,why=pcall(self.functions.init);if not ok then return nil,why end
+  local r,err=readStatus();if not r or not r.ready then return nil,err or ('native profile code '..r.code)end
+  self.pid=r.pid;return true
+ end
+ function client:command(name)
+  if not self.token then return end
+  local ok,why=writeControl(string.format('ZFPVS1 %d %d\n',self.token,self.pid));if not ok then return nil,why end
+  ok,why=pcall(self.functions[name]);if not ok then return nil,why end
+  return true
+ end
+ function client:poll()
+  local ok,why=pcall(self.functions.poll);if not ok then return nil,why end
+  local r,err=readStatus()
+  if not r or r.pid~=self.pid or r.token~=self.token then return nil,err or 'native scope changed'end
+  return r
+ end
+ function client:disarm()
+  if not self.token then return end
+  self:command('disarm');self.token=nil
+ end
+ function client:arm(g,p,entries)
+  local ok,why=self:open();if not ok then return nil,why end
+  self:disarm()
+  tokenCounter=math.max(tokenCounter+1,math.floor(os.clock()*1000000),1);self.token=tokenCounter
+  local pieces={string.format('ZFPVS1 %d %d %x %x %x %x %d',self.token,self.pid,
+   g.context.world:GetAddress(),p.actorID.address,p.componentID.address,g.managerID.address,#entries)}
+  for _,e in ipairs(entries)do pieces[#pieces+1]=string.format('%x %x',e.id.address,e.parentID.address)end
+  ok,why=writeControl(table.concat(pieces,' ')..'\n');if not ok then self.token=nil;return nil,why end
+  if not g.active or not g.session or g.session.sensoryGuard~=g then self:disarm();return nil,'sensory scope retired'end
+  ok,why=pcall(self.functions.arm);if not ok then self:disarm();return nil,why end
+  if not g.active or not g.session or g.session.sensoryGuard~=g then self:disarm();return nil,'sensory scope retired'end
+  -- A fresh inactive rejection can legitimately have no accepted token.
+  -- Keep its same-process reason before cleanup; it never authorizes a lease.
+  local polled,pollError=pcall(self.functions.poll)
+  local r,err=readStatus()
+  if not polled then err=tostring(pollError);r=nil end
+  if not r or r.pid~=self.pid or r.token~=self.token or not r.ready or not r.active or r.code~=0 then
+   local reason
+   if r and r.pid==self.pid then
+    reason='native arm rejected: code='..r.code..' active='..tostring(r.active)..' acceptedToken='..r.token
+   else reason=err or 'native arm status belongs to another process'end
+   self:disarm()
+   return nil,reason,true
+  end
+  return true
+ end
+ return client
+end
+local function providerCurrent(g,p)
+ return p and matches(p.actorID,p.actor)and same(call(p.actor,'GetWorld'),g.context.world)
+  and matches(p.componentID,p.component)and same(field(p.actor,'PostProcess'),p.component)
+  and same(call(p.component,'GetOwner'),p.actor)
+end
+local function managerCurrent(g)
+ return matches(g.managerID,g.manager)and matches(g.pcmID,field(g.manager,'PlayerCameraManager'))
+end
+local function unwrap(v)
+ local kind=call(v,'type');if kind=='RemoteUnrealParam'or kind=='LocalUnrealParam'then return call(v,'get')end
+ return v
+end
+local function array(p)
+ local list=field(field(field(p.component,'Settings'),'WeightedBlendables'),'Array')
+ local count=call(list,'GetArrayNum')
+ if not uint(count,128)then return end
+ return list,count,call(list,'GetArrayDataAddress')
+end
+local function discover(g,now)
+ if now<(g.nextLookup or 0)then return end
+ g.nextLookup=now+.5
+ if type(StaticFindObject)=='function'then
+  for i,t in ipairs(targets)do
+   if not matches(g.assetIDs[i],g.assets[i])then
+    local ok,a=pcall(M.resident,t.path,now,function()return live(g)end)
+    if not live(g)then return end
+    if ok then g.assets[i]=a;g.assetIDs[i]=stamp(a)end
+   end
+  end
+ end
+ if not managerCurrent(g)then
+  if g.binding then g.native:disarm()end
+  g.manager=nil;g.managerID=nil;g.binding=nil
+  if type(FindAllOf)=='function'then
+   local ok,list=pcall(FindAllOf,'CameraManager')
+   if ok and type(list)=='table'and #list<=8 then
+    for _,m in ipairs(list)do if valid(m)and matches(g.pcmID,field(m,'PlayerCameraManager'))then g.manager=m;g.managerID=stamp(m);break end end
+   end
+  end
+ end
+ if not providerCurrent(g,g.provider)then
+  if g.binding then g.native:disarm()end
+  g.provider=nil;g.binding=nil
+  if type(FindAllOf)=='function'then
+   local ok,list=pcall(FindAllOf,'WeatherController')
+   if ok and type(list)=='table'and #list<=16 then
+    for _,a in ipairs(list)do
+     if valid(a)and same(call(a,'GetWorld'),g.context.world)then
+      local c=field(a,'PostProcess')
+      if valid(c)and same(call(c,'GetOwner'),a)then
+       local p={actor=a,actorID=stamp(a),component=c,componentID=stamp(c)}
+       if p.actorID and p.componentID then g.provider=p;break end
+      end
+     end
+    end
+   end
+  end
+ end
+ if not managerCurrent(g)or not providerCurrent(g,g.provider)then return end
+ local p=g.provider;local list,count,data=array(p);if not list then return end
+ local scan=not g.entries or #g.entries<2 or g.arrayData~=data or g.arrayCount~=count
+ if not scan then
+  for _,e in ipairs(g.entries)do
+   local row=e.slot<=count and unwrap(list[e.slot]);if not row or not matches(e.id,unwrap(field(row,'Object')))then scan=true;break end
+  end
+ end
+ if scan then
+  local found={}
+  for i=1,count do
+   local o=unwrap(field(unwrap(list[i]),'Object'))
+   if valid(o)and same(call(o,'GetOuter'),g.manager)then
+    local parent=field(o,'Parent')
+    for index,a in pairs(g.assets)do
+     if matches(g.assetIDs[index],parent)and same(a,parent)and not found[index]then
+      local id=stamp(o);if id then found[index]={object=o,id=id,parentID=g.assetIDs[index],slot=i,index=index}end
+     end
+    end
+   end
+  end
+  local entries={};for i=1,2 do if found[i]then entries[#entries+1]=found[i]end end
+  g.entries=entries;g.arrayData=data;g.arrayCount=count
+ end
+ local parts={g.managerID.address,p.componentID.address,tostring(data or 'unavailable'),count}
+ for _,e in ipairs(g.entries or {})do parts[#parts+1]=e.id.address;parts[#parts+1]=e.parentID.address;parts[#parts+1]=e.slot end
+ local binding=table.concat(parts,':')
+ if #g.entries>0 and binding~=g.binding and not g.nativeFailed then
+  if not current(g,g.session)then return end
+  local ok,why,retryable=g.native:arm(g,p,g.entries)
+  if ok then
+   g.binding=binding;g.nextTick=now;g.nextPoll=now;g.reported=false
+   print('[ZoneFPV] FPV sensory consumer armed: '..#g.entries..' exact local materials; render skips pending\n')
+  else
+   g.nativeFailed=not retryable;g.nextLookup=now+1
+   if now>=(g.nextNativeErrorLog or 0)then
+    g.nextNativeErrorLog=now+5
+    print('[ZoneFPV] FPV sensory consumer unavailable: '..tostring(why)..'; retry='..tostring(retryable==true)..'; render exclusion not acknowledged\n')
+   end
+  end
+ elseif g.binding and (#g.entries==0 or binding~=g.binding)then
+  g.native:disarm();g.binding=nil
+ end
+end
+function M.manager(s)
+ local g=s and s.sensoryGuard
+ if current(g,s)and managerCurrent(g)and live(g)then return g.manager end
+end
+function M.abandon(s)
+ local g=s and s.sensoryGuard;if not g then return end
+ g.active=false
+ if liveSensory==g then liveSensory=nil end
+ -- Disarm uses a token/file/atomic channel only, never old UObject wrappers.
+ if g.native then pcall(g.native.disarm,g.native)end
+ g.session=nil;g.context=nil;g.pcmID=nil;g.manager=nil;g.managerID=nil;g.provider=nil;g.entries=nil;g.assets={};g.assetIDs={};g.audioEvent=nil;g.audioOuter=nil;g.audioQueue={}
+ s.sensoryGuard=nil
+end
+function M.update(s,now)
+ if not s then return end
+ local sampled=finite(now)and now>=((s.sensoryGuard and s.sensoryGuard.nextCostSample)or 0)
+ local costs=sampled and{}or nil;local began=sampled and os.clock()or 0;local checkpoint=began
+ local function mark(label)
+  if not costs then return end
+  local t=os.clock();costs[#costs+1]=label..'='..string.format('%.3f',(t-checkpoint)*1000);checkpoint=t
+ end
+ local g=s.sensoryGuard
+ if g and not current(g,s)then M.abandon(s);g=nil end
+ mark('current')
+ if not g then
+  local reference=context.capture(s.pc);local pcm=field(s.pc,'PlayerCameraManager');local pcmID=stamp(pcm)
+  if not reference or not pcmID or not same(reference.pawn,s.pawn)or not same(reference.world,s.world)then return end
+  g={active=true,context=reference,pcmID=pcmID,assets={},assetIDs={},session=s,native=nativeClient(),audioQueue={}};s.sensoryGuard=g
+ end
+ g.now=now;liveSensory=g
+ if sampled then g.nextCostSample=now+5 end
+ prepareAudioObserver()
+ discoverAudio(g,now)
+ if not live(g)then return end
+ discover(g,now)
+ mark('lookup')
+ if not g.active or s.sensoryGuard~=g then return end
+ if g.binding and now>=(g.nextTick or 0)then
+  g.nextTick=now+.2
+  local ok,why=g.native:command('tick')
+  if not ok then g.native:disarm();g.binding=nil;g.nextLookup=now+1;print('[ZoneFPV] FPV sensory lease refresh failed: '..tostring(why)..'; retry pending\n')end
+ end
+ mark('tick')
+ if g.binding and now>=(g.nextPoll or 0)then
+  g.nextPoll=now+.5
+  local report,why=g.native:poll()
+  if not report or not report.active or report.code~=0 then
+   g.native:disarm();g.binding=nil
+   if not g.failureReported then g.failureReported=true;print('[ZoneFPV] FPV sensory consumer lease lost: '..tostring(why or report.code)..'; requalification pending\n')end
+  elseif report.suppressed>0 and not g.reported then
+   g.reported=true
+   print('[ZoneFPV] FPV sensory render consumer skips verified: '..report.suppressed..'; no WB/material/MPC writes\n')
+  end
+ end
+ mark('poll')
+ if now>=(g.nextAudio or 0)and live(g)and audioCurrent(g)and current(g,s)then
+  g.nextAudio=now+.05
+  pcall(function()g.audioEvent:ExecuteAction(0,nil,0,0,4)end)
+ end
+ mark('audio')
+ if costs and(os.clock()-began)*1000>=20 then print('[ZoneFPV] Sensory sampled cost_ms: '..table.concat(costs,', ')..'\n')end
+end
+function M.restore(s)M.abandon(s)end
+return M
+
+end)()
+-- END FPV SENSORY GUARD
 M.nativeBridge=here and dofile(here..'native_bridge.lua')
 local materialObserverRegistered=false
 local liveMaterials
+-- This UE4SS build defers native UnregisterHook disposal until the hooked
+-- function runs again. Rare feedback events otherwise retain callback pairs
+-- per flight. Register once; callbacks retain no session and route only to
+-- the currently armed guard. Epoch/ordinary teardown disarms that pointer.
+local observerHooks,observerAttempts,liveVisualGuard={},{},nil
 local materialLimit=32 -- same bounded scalar-entry limit as the native bridge
 local function materialKey(id,index)return tostring(id)..':'..tostring(index)end
 local function valid(o)
@@ -50,6 +462,93 @@ local function cvar(g,s,system,name,wanted)
     end)
 end
 local function finite(v)return type(v)=='number' and v==v and math.abs(v)<math.huge end
+local function residentAsset(g,path,now,newParent)
+ return sensoryGuard.resident(path,now or os.clock(),function()return g.active~=false end,newParent)
+end
+-- Groom interpolation runs in the base pass. Its custom-depth pass must run
+-- afterwards or a moving beard/fur mask can describe the previous frame.
+-- This is a temporary, read-back-verified setting, not a persistent config edit.
+local thermalOrderName='r.CustomDepth.Order'
+local pendingThermalOrder -- scalar only; no departed world/controller reference
+local function newGuard(s)
+    return {world=s.world,pc=s.pc,modifiers={},materials={},materialCount=0,
+        cvars={},unsupported={},nextVariables=0}
+end
+local function thermalOrderContext(s,g,system)
+    return s and g and valid(s.world) and valid(s.pc) and valid(system)
+        and same(g.world,s.world) and same(g.pc,s.pc)
+end
+function M.restoreThermalOrder(s)
+    local g=s and s.visualGuard
+    if not g then return true end
+    if not g.cvars or g.cvars[thermalOrderName]==nil then
+        g.thermalOrderReady=nil
+        if g.unsupported then g.unsupported[thermalOrderName]=nil end
+        return true
+    end
+    local system=g.system
+    if not thermalOrderContext(s,g,system)then return nil,'thermal render-order context unavailable'end
+    local ok,why=pcall(function()
+        local current=system:GetConsoleVariableIntValue(thermalOrderName)
+        assert(thermalOrderContext(s,g,system),'thermal render-order context changed')
+        assert(current==0 or current==1 or current==2,'thermal render-order read unavailable')
+        -- A later user/mod write supersedes our lease. Never overwrite it.
+        if current==1 then
+            system:ExecuteConsoleCommand(s.pc,thermalOrderName..' '..g.cvars[thermalOrderName],s.pc)
+            assert(thermalOrderContext(s,g,system),'thermal render-order context changed')
+            local restored=system:GetConsoleVariableIntValue(thermalOrderName)
+            assert(thermalOrderContext(s,g,system),'thermal render-order context changed')
+            assert(restored==g.cvars[thermalOrderName],
+                'thermal render-order restoration not acknowledged')
+        end
+        g.cvars[thermalOrderName]=nil;g.thermalOrderReady=nil;g.unsupported[thermalOrderName]=nil
+    end)
+    if not ok then return nil,tostring(why)end
+    return true
+end
+local function recoverThermalOrder(s,system)
+    if pendingThermalOrder==nil then return true end
+    local fresh={world=s and s.world,pc=s and s.pc}
+    fresh.visualGuard=newGuard(fresh)
+    fresh.visualGuard.system=system;fresh.visualGuard.cvars[thermalOrderName]=pendingThermalOrder
+    local ok,why=M.restoreThermalOrder(fresh)
+    if ok then pendingThermalOrder=nil end
+    return ok,why
+end
+function M.updateThermalOrder(s,system,enabled)
+    local recovered,why=recoverThermalOrder(s,system)
+    if not recovered then return nil,why end
+    if not enabled then return M.restoreThermalOrder(s)end
+    if not s or not valid(s.world) or not valid(s.pc) or not valid(system)then
+        return nil,'thermal render-order context unavailable'
+    end
+    local g=s.visualGuard
+    if g and(not same(g.world,s.world)or not same(g.pc,s.pc))then
+        return nil,'thermal render-order owner changed'
+    end
+    if not g then g=newGuard(s);s.visualGuard=g end
+    g.system=system
+    if g.thermalOrderReady then return true,g.thermalOrderDetail end
+    if g.unsupported[thermalOrderName]then return nil,g.unsupported[thermalOrderName]end
+    local ok,why=pcall(function()
+        local current=system:GetConsoleVariableIntValue(thermalOrderName)
+        assert(thermalOrderContext(s,g,system),'thermal render-order context changed')
+        assert(current==0 or current==1 or current==2,'thermal render-order read unavailable')
+        if current~=1 then
+            -- Journal before the command: it may take effect and then throw.
+            if g.cvars[thermalOrderName]==nil then g.cvars[thermalOrderName]=current end
+            system:ExecuteConsoleCommand(s.pc,thermalOrderName..' 1',s.pc)
+            assert(thermalOrderContext(s,g,system),'thermal render-order context changed')
+            local actual=system:GetConsoleVariableIntValue(thermalOrderName)
+            assert(thermalOrderContext(s,g,system),'thermal render-order context changed')
+            assert(actual==1,
+                'thermal render-order change not acknowledged')
+        end
+        g.thermalOrderReady=true;g.thermalOrderDetail='original='..tostring(g.cvars[thermalOrderName]or current)..' applied=1'
+    end)
+    if not ok then g.unsupported[thermalOrderName]=tostring(why);return nil,tostring(why)end
+    return true,g.thermalOrderDetail
+end
 -- The cooked Radiation and Concussion masters import MPC_PostProcess. In
 -- particular ConcussionIntensity is driven by ConcussionBlurEffectProcessor
 -- and SuppressionWeakBlurEffectProcessor; it is not an MI_PP_Concussion scalar.
@@ -131,9 +630,9 @@ local function holdCollection(g,s,now,concussionOnly)
         if not lease then
             if now<(g.nextCollectionLookup or 0)then return end
             g.nextCollectionLookup=now+1
-            local asset=StaticFindObject(feedbackCollectionPath)
+            local asset=residentAsset(g,feedbackCollectionPath,now)
             if not valid(asset)then return end
-            local library=StaticFindObject('/Script/Engine.Default__KismetMaterialLibrary')
+            local library=residentAsset(g,'/Script/Engine.Default__KismetMaterialLibrary',now)
             if not valid(library)then return end
             -- The UWorld is the context, so restoration cannot accidentally
             -- target a new world through a controller reused during loading.
@@ -260,7 +759,10 @@ local function materialTarget(g,mid,index)
         target.retryAt=now+0.5
         local assets={}
         for _,path in ipairs(target.paths)do
-            local asset=StaticFindObject(path)
+            -- A newly observed matching parent is positive construction
+            -- evidence. It can bypass an old miss immediately; a stable
+            -- already-known parent still benefits from the process cache.
+            local asset=residentAsset(g,path,now,fresh and parent or nil)
             if valid(asset) then assets[#assets+1]=asset end
         end
         if #assets>0 then target.assets=assets end
@@ -296,7 +798,7 @@ local function feedbackMaterial(g,object,index)
         g.feedbackAssetsChecked[index]=true
         target.assets={}
         for _,path in ipairs(target.paths)do
-            local asset=StaticFindObject(path)
+            local asset=residentAsset(g,path)
             if valid(asset)then target.assets[#target.assets+1]=asset end
         end
     end
@@ -336,7 +838,11 @@ local function nativePlayerCamera(g,s)
     if not g.playerCameraManagerLookup and valid(s.pawn) and type(FindAllOf)=='function' then
         g.playerCameraManagerLookup=true
         attempt(g,'native player camera discovery',function()
-            local list=FindAllOf('CameraManager')
+            -- The sensory pass already proved this session's local manager;
+            -- sharing that fresh result avoids a second same-frame inventory.
+            local shared=sensoryGuard.manager(s)
+            if shared and not valid(field(shared,'CameraComponent'))then shared=nil end
+            local list=shared and{shared}or FindAllOf('CameraManager')
             if type(list)~='table'then return end
             for i=1,math.min(#list,8)do
                 local manager=list[i]
@@ -594,64 +1100,82 @@ local function ownedModifier(g,context)
     local camera=field(modifier,'CameraOwner') -- reflected TObjectPtr in UE 5.5
     if valid(camera) and camera:GetAddress()==g.cameraAddress then return modifier end
 end
-local function installHook(g,key,path,pre,post)
-    -- Native registration tables also contain functions that have no live
-    -- UFunction yet. Check once at entry. Repeating an absent UObject lookup
-    -- each second walks the global object pool and stalls the game thread.
+local observerSpecs={
+    {key='fade hook',path='/Script/Engine.PlayerCameraManager:StartCameraFade',pre=function(g,context,from,to,duration,color,audio,hold)
+        if not ownedCamera(g,context)then return end
+        from:set(0);to:set(0);duration:set(0);audio:set(false);hold:set(false)
+        g.fadeEvents=(g.fadeEvents or 0)+1
+    end},
+    {key='manual fade hook',path='/Script/Engine.PlayerCameraManager:SetManualCameraFade',pre=function(g,context,amount,color,audio)
+        if not ownedCamera(g,context)then return end
+        amount:set(0);audio:set(false);g.fadeEvents=(g.fadeEvents or 0)+1
+    end},
+    {key='shake hook',path='/Script/Engine.PlayerCameraManager:StartCameraShake',pre=function(g,context,shakeClass,scale,playSpace,rotation)
+        if not ownedCamera(g,context)then return end
+        scale:set(0);g.shakeEvents=(g.shakeEvents or 0)+1
+    end},
+    {key='modifier enable hook',path='/Script/Engine.CameraModifier:EnableModifier',pre=function(g,context)
+        local modifier=ownedModifier(g,context)
+        if modifier then remember(g,modifier)end
+    end,post=function(g,context)
+        local modifier=ownedModifier(g,context)
+        if modifier then remember(g,modifier);modifier:DisableModifier(true)end
+    end},
+    {key='player material hook',path='/Script/Engine.MaterialInstanceDynamic:SetScalarParameterValue',material=true,
+        pre=function(g,...)observeMaterial(g,...)end},
+}
+local function registerObserver(spec)
+    local shared=observerHooks[spec.key]
+    if shared then return shared end
+    observerAttempts[spec.key]=true
+    -- Check absent reflected functions only once during idle preparation, or
+    -- once on a later explicit entry. A ready observer never repeats this
+    -- global lookup or native registration on the flight path.
     if type(StaticFindObject)=='function' then
-        local ok,fn=pcall(StaticFindObject,path)
-        if ok and not valid(fn) then
-            g.pendingHooks[key]={path=path,pre=pre,post=post}
-            return false
+        local ok,fn=pcall(StaticFindObject,spec.path)
+        if ok and not valid(fn)then return end
+    end
+    local function dispatch(fn)
+        return function(...)
+            local current=liveVisualGuard
+            if not current or not current.active or current.restoring then return end
+            local args={...}
+            attempt(current,spec.key..' callback',function()fn(current,table.unpack(args))end)
         end
     end
-    local installed=attempt(g,key,function()
-        local a,b=RegisterHook(path,pre,post)
-        assert(type(a)=='number' and type(b)=='number','camera hook IDs unavailable')
-        g.hooks[#g.hooks+1]={path=path,pre=a,post=b}
-    end)
-    g.pendingHooks[key]=nil
-    return installed
+    local ok,a,b=pcall(RegisterHook,spec.path,dispatch(spec.pre),spec.post and dispatch(spec.post))
+    if not ok or type(a)~='number'or type(b)~='number'then
+        print('[ZoneFPV] Visual observer unavailable: '..spec.key..' / '..tostring(ok and 'camera hook IDs unavailable'or a)..'\n')
+        return
+    end
+    shared={path=spec.path,pre=a,post=b};observerHooks[spec.key]=shared
+    return shared
+end
+function M.prepareHooks()
+    if liveVisualGuard and liveVisualGuard.active then return false end
+    if type(RegisterHook)~='function'or type(UnregisterHook)~='function'then return false end
+    -- One inert observer per existing character tick. No pawn, camera,
+    -- world, material or native thermal authority is captured or inspected.
+    for _,spec in ipairs(observerSpecs)do
+        if not observerAttempts[spec.key]and(not spec.material or FName~=nil)then
+            registerObserver(spec);return true
+        end
+    end
+    return false
+end
+local function attachObserver(g,spec)
+    local shared=registerObserver(spec)
+    if not shared then g.pendingHooks[spec.key]={path=spec.path};return false end
+    g.hooks[#g.hooks+1]=shared
+    return true
 end
 local function setupHooks(g)
     g.hooks={};g.pendingHooks={};g.active=true
     if type(RegisterHook)~='function' or type(UnregisterHook)~='function' then return end
-    local function listen(key,path,pre,post)
-        return installHook(g,key,path,pre,post)
-    end
-    local function safely(key,fn)
-        return function(...)
-            if not g.active or g.restoring then return end
-            local args={...}
-            attempt(g,key,function()fn(table.unpack(args))end)
-        end
-    end
+    liveVisualGuard=g
     -- Fixed native engine signatures from the UE 5.5 API. Reflected pre-hooks
     -- suppress new requests before they can produce a rendered blink/shake.
-    listen('fade hook','/Script/Engine.PlayerCameraManager:StartCameraFade',safely('fade callback',
-        function(context,from,to,duration,color,audio,hold)
-            if not ownedCamera(g,context) then return end
-            from:set(0);to:set(0);duration:set(0);audio:set(false);hold:set(false)
-            g.fadeEvents=(g.fadeEvents or 0)+1
-        end))
-    listen('manual fade hook','/Script/Engine.PlayerCameraManager:SetManualCameraFade',safely('manual fade callback',
-        function(context,amount,color,audio)
-            if not ownedCamera(g,context) then return end
-            amount:set(0);audio:set(false);g.fadeEvents=(g.fadeEvents or 0)+1
-        end))
-    listen('shake hook','/Script/Engine.PlayerCameraManager:StartCameraShake',safely('shake callback',
-        function(context,shakeClass,scale,playSpace,rotation)
-            if not ownedCamera(g,context) then return end
-            scale:set(0);g.shakeEvents=(g.shakeEvents or 0)+1
-        end))
-    listen('modifier enable hook','/Script/Engine.CameraModifier:EnableModifier',safely('modifier enable pre',
-        function(context)
-            local modifier=ownedModifier(g,context)
-            if modifier then remember(g,modifier) end
-        end),safely('modifier enable post',function(context)
-            local modifier=ownedModifier(g,context)
-            if modifier then modifier:DisableModifier(true) end
-        end))
+    for _,spec in ipairs(observerSpecs)do if not spec.material then attachObserver(g,spec)end end
     -- UE4SS exposes constructors as callable tables on some releases.
     if FName~=nil and type(StaticFindObject)=='function' then
         attempt(g,'player material keys',function()
@@ -698,8 +1222,7 @@ local function setupHooks(g)
             end
         end)
         if g.materialTargets then
-            g.materialFeedbackReady=listen('player material hook','/Script/Engine.MaterialInstanceDynamic:SetScalarParameterValue',
-                safely('player material callback',function(...)observeMaterial(g,...)end))
+            g.materialFeedbackReady=attachObserver(g,observerSpecs[5])
         end
     end
 end
@@ -763,16 +1286,29 @@ local function scanModifiers(g,cm)
     end
 end
 function M.update(s,now,system,_playerMode,clearWeather)
+    -- Sample existing stages only: no extra UObject lookups or worker work.
+    -- This distinguishes sensory cost from the legacy camera-effect pipeline.
+    local sample=now>=((s.visualGuard and s.visualGuard.nextCostSample)or 0)
+    local costs=sample and {} or nil
+    local began=sample and os.clock()or 0;local checkpoint=began
+    local function mark(label)
+        if not costs then return end
+        local t=os.clock();costs[#costs+1]=label..'='..string.format('%.3f',(t-checkpoint)*1000);checkpoint=t
+    end
+    if sensoryGuard then sensoryGuard.update(s,now)end
+    mark('sensory')
     -- A new flight owns its own collection lease; the expired character handoff
     -- must not later disarm or restore over this replacement scope.
     M.endRecovery()
     local g=s.visualGuard
     if g and (not same(g.world,s.world) or not same(g.pc,s.pc)) then M.restore(s);g=nil end
     if not g then
-        g={world=s.world,pc=s.pc,modifiers={},materials={},materialCount=0,cvars={},unsupported={},nextVariables=0};s.visualGuard=g
+        g=newGuard(s);s.visualGuard=g
     end
-    holdLens(g,s)
-    holdCollection(g,s,now)
+    if sample then g.nextCostSample=now+5 end
+    mark('scope')
+    holdLens(g,s);mark('lens')
+    holdCollection(g,s,now);mark('collection')
     if system and (now>=g.nextVariables or g.clearWeather~=clearWeather) then
         g.nextVariables=now+0.25;g.system=system;g.clearWeather=clearWeather
         -- Keep the existing user-selected Clear feature separate from player
@@ -792,11 +1328,12 @@ function M.update(s,now,system,_playerMode,clearWeather)
         if type(color)=='boolean' then g.colorEnabled=color end
     end
     if not g.hooks then setupHooks(g) end
-    scanModifiers(g,cm)
-    holdRadiationBlendables(g,s)
-    discoverMaterials(g)
-    updateNativeVisual(g,now)
-    updateMaterials(g)
+    mark('camera')
+    scanModifiers(g,cm);mark('modifiers')
+    holdRadiationBlendables(g,s);mark('blendables')
+    discoverMaterials(g);mark('discovery')
+    updateNativeVisual(g,now);mark('native')
+    updateMaterials(g);mark('materials')
     -- Direct native game calls can bypass the reflected function thunk. Keep
     -- the fallback on every existing game-frame update, without 0.1/0.5 s gaps.
     attempt(g,'camera shakes',function()cm:StopAllCameraShakes(true)end)
@@ -804,9 +1341,16 @@ function M.update(s,now,system,_playerMode,clearWeather)
     if g.colorEnabled~=nil then
         attempt(g,'color scale',function()if cm.bEnableColorScaling then cm.bEnableColorScaling=false end end)
     end
+    mark('shake_fade')
+    if costs and (os.clock()-began)*1000>=20 then
+        print('[ZoneFPV] Visual guard sampled cost_ms: '..table.concat(costs,', ')..'\n')
+    end
 end
 function M.restore(s)
+    if sensoryGuard then sensoryGuard.restore(s)end
     local g=s.visualGuard;if not g then return end
+    local orderRestored=M.restoreThermalOrder(s)
+    if not orderRestored and pendingThermalOrder==nil then pendingThermalOrder=g.cvars and g.cvars[thermalOrderName]end
     if g.hooks and #g.hooks>0 then
         print('[ZoneFPV] Visual feedback summary: hooks='..tostring(#g.hooks)..
             ' materialRegistered='..tostring(g.materialFeedbackReady==true)..
@@ -820,12 +1364,14 @@ function M.restore(s)
     end
     -- Stale native callbacks stay inert even if unregistration fails at teardown.
     g.active=false
+    if liveVisualGuard==g then liveVisualGuard=nil end
     -- Release the native value gate before restoring the captured preflight
     -- value, or restoration would itself be intercepted and replaced with 0.
     stopNativeConcussion(g)
     if g.nativeVisual then pcall(g.nativeVisual.visualDisarm,g.nativeVisual);g.nativeVisual=nil end
     if liveMaterials==g then liveMaterials=nil end
-    for _,h in ipairs(g.hooks or {})do pcall(UnregisterHook,h.path,h.pre,h.post)end
+    -- Process observers remain installed but inert. Deferred native disposal
+    -- must not retain an exited guard or add another pair on the next flight.
     g.hooks={}
     g.pendingHooks={};g.materialQueue=nil
     restoreMaterials(g)
@@ -834,7 +1380,9 @@ function M.restore(s)
     restoreLens(g)
     g.materialTargets=nil
     for name,value in pairs(g.cvars)do
-        pcall(function()g.system:ExecuteConsoleCommand(g.pc,name..' '..tostring(value),g.pc)end)
+        if name~=thermalOrderName then
+            pcall(function()g.system:ExecuteConsoleCommand(g.pc,name..' '..tostring(value),g.pc)end)
+        end
     end
     restoreCamera(g)
     s.visualGuard=nil
@@ -893,6 +1441,106 @@ local concussionShakePaths={
     '/Game/GameLite/Resources/CameraShake/CamShakeConcussion_2.CamShakeConcussion_2_C',
 }
 local concussionAudioPath='/Game/_STALKER2/Audio/WwiseAudio/Events/Effects/Concussion/SFX_Concussion_Start.SFX_Concussion_Start'
+-- These package assets outlive a pawn/world. Construction callbacks enqueue
+-- only; existing game-thread recovery ticks perform all validation/bindings.
+local recoveryAssets={}
+for _,path in ipairs(concussionShakePaths)do recoveryAssets[#recoveryAssets+1]={path=path,kind='BlueprintGeneratedClass'}end
+recoveryAssets[3]={path=concussionAudioPath,kind='AkAudioEvent'}
+local recoveryAssetQueue,recoveryAssetOverflow={},false
+local recoveryAssetObservers={}
+local recoveryAssetDirty,lastRecoveryAssetTime=false,nil
+for _,class in ipairs({'/Script/Engine.BlueprintGeneratedClass','/Script/AkAudio.AkAudioEvent'})do
+    if type(NotifyOnNewObject)=='function'then
+        recoveryAssetObservers[class]=pcall(NotifyOnNewObject,class,function(asset)
+            local r=recovery
+            if r and r.active then
+                if #recoveryAssetQueue<16 then recoveryAssetQueue[#recoveryAssetQueue+1]={object=asset,tries=0,token=r.token,at=r.assetNow}
+                else recoveryAssetOverflow=true end
+            else recoveryAssetDirty=true end
+        end)
+    end
+end
+local function recoveryCurrent(r)return recovery==r and r.active end
+local function recoveryAssetCurrent(slot,r)
+    if not recoveryCurrent(r)then return false end
+    local a=slot.object
+    if not valid(a)or not recoveryCurrent(r)then return false end
+    local ok,matching=pcall(function()
+        local outer=a:GetOuter();if not recoveryCurrent(r)then return false end
+        local address=a:GetAddress();if not recoveryCurrent(r)or address~=slot.address then return false end
+        local name=a:GetFName():GetComparisonIndex();if not recoveryCurrent(r)or name~=slot.name then return false end
+        if not valid(outer)or not recoveryCurrent(r)then return false end
+        local outerAddress=outer:GetAddress();if not recoveryCurrent(r)or outerAddress~=slot.outerAddress then return false end
+        local outerName=outer:GetFName():GetComparisonIndex()
+        return recoveryCurrent(r)and outerName==slot.outerName
+    end)
+    return ok and matching and recoveryCurrent(r)
+end
+local function captureRecoveryAsset(asset,r)
+    local function current()return not r or (recovery==r and r.active)end
+    if not current()then return false end
+    if not valid(asset)then return nil end
+    if not current()then return false end
+    local ok,full=pcall(function()return asset:GetFullName()end)
+    if not current()then return false end
+    if not ok or not full or full==''then return nil end
+    for _,slot in ipairs(recoveryAssets)do
+        if full==slot.kind..' '..slot.path then
+            local captured,id=pcall(function()
+                local outer=asset:GetOuter();if not current()or not valid(outer)or not current()then return end
+                local fullOuter=outer:GetFullName();if not current()or fullOuter~='Package '..slot.path:match('^(.-)%.')then return end
+                local address=asset:GetAddress();if not current()then return end
+                local name=asset:GetFName():GetComparisonIndex();if not current()then return end
+                local outerAddress=outer:GetAddress();if not current()then return end
+                local outerName=outer:GetFName():GetComparisonIndex();if not current()then return end
+                return {object=asset,address=address,name=name,outerAddress=outerAddress,outerName=outerName}
+            end)
+            if not captured or not id then return nil end
+            for key,value in pairs(id)do slot[key]=value end
+            slot.delay=nil;slot.nextLookup=nil
+            return true
+        end
+    end
+    return false
+end
+local function discoverRecoveryAssets(r,now)
+    if recoveryAssetDirty or (lastRecoveryAssetTime and now<lastRecoveryAssetTime)then
+        for _,slot in ipairs(recoveryAssets)do slot.lookedUp=false;slot.nextLookup=nil;slot.delay=nil end
+        recoveryAssetDirty=false
+    end
+    lastRecoveryAssetTime=now;r.assetNow=now
+    -- At most two queued construction wrappers and ONE registry probe per tick.
+    -- Never keep a wrapper queued across recovery teardown/world replacement.
+    local pending=math.min(2,#recoveryAssetQueue)
+    for _=1,pending do
+        local item=table.remove(recoveryAssetQueue,1)
+        local accepted=false
+        if item.token==r.token and finite(item.at)and now>=item.at and now-item.at<=1 then accepted=captureRecoveryAsset(item.object,r)
+        else recoveryAssetOverflow=true end
+        if recovery~=r or not r.active then return end
+        if accepted==nil then
+            item.tries=item.tries+1
+            if item.tries<3 then recoveryAssetQueue[#recoveryAssetQueue+1]=item else recoveryAssetOverflow=true end
+        end
+    end
+    if now<(r.nextRecoveryAssetProbe or 0)or type(StaticFindObject)~='function'then return end
+    for _,slot in ipairs(recoveryAssets)do
+        local present=recoveryAssetCurrent(slot,r)
+        if not recoveryCurrent(r)then return end
+        if not present then
+            local observer=recoveryAssetObservers['/Script/'..(slot.kind=='AkAudioEvent'and'AkAudio.AkAudioEvent'or'Engine.BlueprintGeneratedClass')]
+            if (not slot.lookedUp or not observer or recoveryAssetOverflow)and now>=(slot.nextLookup or 0)then
+                slot.lookedUp=true;r.nextRecoveryAssetProbe=now+.1
+                local ok,asset=pcall(StaticFindObject,slot.path)
+                if recovery~=r or not r.active then return end
+                if not ok or not captureRecoveryAsset(asset,r)then
+                    slot.delay=math.min(10,(slot.delay or .5)*2);slot.nextLookup=now+slot.delay
+                end
+                return
+            end
+        end
+    end
+end
 local function ownedRecoveryPawn(r,currentController)
     local pc=valid(currentController)and currentController or r.pc
     local possessed=valid(pc)and field(pc,'Pawn')
@@ -982,38 +1630,8 @@ local function holdRecoverySuppression(r,currentController)
         end
     end)
 end
-local function recoveryAsset(r,path)
-    local ok,asset=pcall(StaticFindObject,path)
-    -- A registered shake/event already used by the game is enough to retire
-    -- its live instances. Never synchronously load a missing optional variant
-    -- in a flight/exit callback: LoadAsset/LoadAsset_Blocking can stall streaming
-    -- for hundreds of milliseconds, including on every new recovery. The
-    -- bounded once-per-second registry retry below can find late game loads;
-    -- native source removal, MPC gating and owned pass cleanup remain active.
-    if not ok or not valid(asset)then return end
-    return asset,false
-end
-local function concussionClass(r,path)
-    local asset,didLoad=recoveryAsset(r,path)
-    if not asset then return end
-    -- The extracted shipping exports prove both *_C names and LegacyCameraShake
-    -- ancestry. Reject an unconverted Blueprint asset returned by a loader;
-    -- StopAllInstancesOfCameraShake requires its generated class, not the asset.
-    local expected=path:match('%.([^%.]+)$')
-    local checked,name=pcall(function()return asset:GetFName():GetComparisonIndex()end)
-    local named,index=pcall(function()return FName(expected):GetComparisonIndex()end)
-    if not checked or not named or name~=index then
-        if not r.classIdentityReported then
-            r.classIdentityReported=true
-            print('[ZoneFPV] Concussion shake class identity rejected: '..path..'\n')
-        end
-        return
-    end
-    r.classLookups=(r.classLookups or 0)+1
-    if didLoad then r.classLoads=(r.classLoads or 0)+1 end
-    return asset
-end
 local function holdRecoveryCamera(r,now,currentController)
+    if not recoveryCurrent(r)then return end
     local pc=valid(currentController)and currentController or r.pc
     if not valid(pc)then return end
     local cm=field(pc,'PlayerCameraManager')
@@ -1025,31 +1643,35 @@ local function holdRecoveryCamera(r,now,currentController)
     holdRadiationBlendables(r,{pc=pc,pawn=r.pawn})
     -- Config GroupSID=Concussion names these two exact classes. Normal walking,
     -- recoil, hit feedback and other modifiers remain under game ownership.
-    if type(StaticFindObject)=='function' and now>=(r.nextRecoveryEffectsLookup or 0)then
-        r.nextRecoveryEffectsLookup=now+1;r.shakeClasses=r.shakeClasses or {}
-        for i,path in ipairs(concussionShakePaths)do
-            if not valid(r.shakeClasses[i])then
-                local asset=concussionClass(r,path)
-                if asset then r.shakeClasses[i]=asset end
-            end
-        end
-        if not valid(r.concussionAudio)then
-            local event,didLoad=recoveryAsset(r,concussionAudioPath)
-            if event then
-                r.concussionAudio=event;r.audioLookups=(r.audioLookups or 0)+1
-                if didLoad then r.audioLoads=(r.audioLoads or 0)+1 end
-            end
+    discoverRecoveryAssets(r,now)
+    if recovery~=r or not r.active or not ownedRecoveryPawn(r,pc)then return end
+    r.shakeClasses=r.shakeClasses or {}
+    for i,slot in ipairs(recoveryAssets)do
+        local asset=recoveryAssetCurrent(slot,r)and slot.object or nil
+        if not recoveryCurrent(r)then return end
+        if i<=2 then
+            if asset and r.shakeClasses[i]~=asset then r.classLookups=(r.classLookups or 0)+1 end
+            r.shakeClasses[i]=asset
+        else
+            if asset and r.concussionAudio~=asset then r.audioLookups=(r.audioLookups or 0)+1 end
+            r.concussionAudio=asset
         end
     end
     for _,class in pairs(r.shakeClasses or {})do
-        if valid(class)then attempt(r,'concussion shake '..tostring(class:GetAddress()),function()
+        if not recoveryCurrent(r)then return end
+        if valid(class)and recoveryCurrent(r)then
+            local address=class:GetAddress();if not recoveryCurrent(r)then return end
+            attempt(r,'concussion shake '..tostring(address),function()
+            if not recoveryCurrent(r)then return end
             cm:StopAllInstancesOfCameraShake(class,true)
             r.shakeStops=(r.shakeStops or 0)+1
         end)end
     end
-    if valid(r.pawn)and valid(r.concussionAudio)and now>=(r.nextRecoveryAudio or 0)then
+    if not recoveryCurrent(r)then return end
+    if valid(r.pawn)and recoveryCurrent(r)and valid(r.concussionAudio)and recoveryCurrent(r)and now>=(r.nextRecoveryAudio or 0)then
         r.nextRecoveryAudio=now+.1
         attempt(r,'owned concussion audio',function()
+            if not recoveryCurrent(r)then return end
             -- Reflected Wwise API: Stop=0, PlayingID=0 selects only this
             -- event's instances on the original local pawn, Linear curve=4.
             local result=r.concussionAudio:ExecuteAction(0,r.pawn,0,0,4)
@@ -1061,6 +1683,8 @@ function M.endRecovery(reason)
     local previous=recovery;recovery=nil
     if not previous then return end
     previous.active=false
+    if #recoveryAssetQueue>0 or recoveryAssetOverflow then recoveryAssetDirty=true end
+    recoveryAssetQueue={};recoveryAssetOverflow=false
     stopRecoverySource(previous)
     stopNativeConcussion(previous)
     -- An interrupted recovery (immediate re-entry) must not restore the saved
@@ -1090,7 +1714,49 @@ function M.endRecovery(reason)
         ' concussionShakeStops='..tostring(previous.shakeStops or 0)..' ownedAudioStops='..tostring(previous.audioStops or 0)..'\n')
 end
 function M.recoveryActive()return recovery~=nil end
+function M.abandon(s)
+    if sensoryGuard then sensoryGuard.abandon(s)end
+    -- World/possession epoch disposal cannot restore through saved camera,
+    -- material, MPC or hook-context wrappers. Pending callbacks become inert
+    -- before references are dropped; ordinary same-owner exit uses restore.
+    local g=s and s.visualGuard
+    if g and pendingThermalOrder==nil then pendingThermalOrder=g.cvars and g.cvars[thermalOrderName]end
+    liveVisualGuard=nil
+    local stopped={}
+    local function stop(client,method)
+        -- These Lua client methods invoke zero-argument DLL exports which only
+        -- clear gate IDs/atomics and write scalar reports. They do not inspect
+        -- saved UObject addresses. Never probe a native/opaque wrapper here.
+        local fn=type(client)=='table'and rawget(client,method)
+        if type(fn)~='function'then return end
+        stopped[client]=stopped[client]or{}
+        if stopped[client][method]then return end
+        stopped[client][method]=true;pcall(fn,client)
+    end
+    for _,state in ipairs({g or false,recovery or false,liveMaterials or false})do
+        if state then
+            state.active=false
+            stop(state.nativeVisual,'visualDisarm')
+            stop(state.nativeConcussion,'concussionDisarm')
+            stop(state.nativeConcussionSource,'concussionSourceDisarm')
+            state.materialQueue=nil;state.pendingHooks={}
+            state.materials={};state.materialTargets=nil;state.radiationBlendables={}
+            state.feedbackCollection=nil;state.nativeVisual=nil;state.nativeConcussion=nil
+            state.nativeConcussionSource=nil;state.camera=nil;state.pc=nil;state.world=nil
+            state.playerCameraManager=nil;state.playerCameraManagerLookup=nil;state.system=nil
+        end
+    end
+    recovery=nil;liveMaterials=nil
+    if #recoveryAssetQueue>0 or recoveryAssetOverflow then recoveryAssetDirty=true end
+    recoveryAssetQueue={};recoveryAssetOverflow=false
+    if s then s.visualGuard=nil;s.visualRecoveryToken=nil end
+end
 function M.updateRecovery(now,currentWorld,currentController)
+    if pendingThermalOrder~=nil and valid(currentWorld) and valid(currentController)
+        and type(StaticFindObject)=='function'then
+        local ok,system=pcall(StaticFindObject,'/Script/Engine.Default__KismetSystemLibrary')
+        if ok and valid(system)then recoverThermalOrder({world=currentWorld,pc=currentController},system)end
+    end
     local r=recovery;if not r then return false end
     if not finite(now) or not valid(r.world) or not valid(currentWorld) or not same(r.world,currentWorld)then
         M.endRecovery('world unavailable');return false
@@ -1112,6 +1778,7 @@ function M.updateRecovery(now,currentWorld,currentController)
     holdRecoverySuppression(r,currentController)
     holdCollection(r,{world=r.world},now,true)
     holdRecoveryCamera(r,now,currentController)
+    if recovery~=r or not r.active then return false end
     if now>=r.expires then M.endRecovery('deadline');return false end
     return true
 end
@@ -1164,8 +1831,8 @@ function M.beginRecovery(s,now)
     recovery=r
     M.restore(s)
     -- Early exits can precede the first FPV update or a successful asset/native
-    -- lookup. Acquire only these two scalars now, retry absent assets at most once
-    -- per second within the original, fixed five-second deadline.
+    -- lookup. Acquire only these two scalars now. Optional asset discovery stays
+    -- bounded and never extends the original, fixed five-second deadline.
     return M.updateRecovery(now,s.world,s.pc)
 end
 return M

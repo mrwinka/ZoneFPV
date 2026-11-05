@@ -45,7 +45,7 @@ local function unchangedRotation(a,b)
     for _,k in ipairs({'Pitch','Yaw','Roll'})do if math.abs((a[k]-b[k]+180)%360-180)>1e-6 then return false end end
     return true
 end
-local function snapshot(s)
+local function snapshot(s,ownerOnly)
     local pc,camera=read(s,'pc'),read(s,'camera')
     local pcID,cameraID=identity(pc),identity(camera)
     if not pcID or not cameraID then return nil,'camera_objects_unavailable' end
@@ -53,12 +53,12 @@ local function snapshot(s)
     local manager,component=read(pc,'PlayerCameraManager'),read(camera,'CameraComponent')
     local managerID,componentID=identity(manager),identity(component)
     if not managerID or not componentID then return nil,'camera_components_unavailable' end
-    local cachedPosition=point(call(manager,'GetCameraLocation'))
-    local cachedRotation=rotation(call(manager,'GetCameraRotation'))
-    local position=point(call(camera,'K2_GetActorLocation'))
-    local orientation=rotation(call(camera,'K2_GetActorRotation'))
+    local cachedPosition=not ownerOnly and point(call(manager,'GetCameraLocation'))
+    local cachedRotation=not ownerOnly and rotation(call(manager,'GetCameraRotation'))
+    local position=not ownerOnly and point(call(camera,'K2_GetActorLocation'))
+    local orientation=not ownerOnly and rotation(call(camera,'K2_GetActorRotation'))
     local cachedFOV,currentFOV=call(manager,'GetFOVAngle'),read(component,'FieldOfView')
-    if not cachedPosition or not cachedRotation or not position or not orientation then return nil,'camera_pose_unavailable' end
+    if not ownerOnly and(not cachedPosition or not cachedRotation or not position or not orientation)then return nil,'camera_pose_unavailable' end
     if not lens(cachedFOV) or not lens(currentFOV) then return nil,'camera_lens_unavailable' end
     -- The cache's lens must match the current mount. Do not display a stale
     -- lens during FOV changes or force a second CameraManager update.
@@ -73,10 +73,22 @@ local function unchanged(a,b)
         and unchangedRotation(a.cachedRotation,b.cachedRotation) and unchangedRotation(a.orientation,b.orientation)
         and math.abs(a.cachedFOV-b.cachedFOV)<=1e-6 and math.abs(a.currentFOV-b.currentFOV)<=1e-6
 end
-function M.new(s,nativeProject)
-    if type(nativeProject)~='function'then return nil,'native_projection_unavailable' end
-    local state,reason=snapshot(s)
-    if not state then return nil,reason end
+local function projector(state,lens)
+    local forward,right,up=basis(state.orientation)
+    local position=state.position
+    return function(world)
+        local p=point(world)
+        if not p then return end
+        local x,y,z=p.X-position.X,p.Y-position.Y,p.Z-position.Z
+        local depth=x*forward.X+y*forward.Y+z*forward.Z
+        if not finite(depth) or depth<=1 then return end
+        local h=(x*right.X+y*right.Y+z*right.Z)/depth
+        local v=(x*up.X+y*up.Y+z*up.Z)/depth
+        local sx,sy=lens.x+lens.rx*h+lens.ux*v,lens.y+lens.ry*h+lens.uy*v
+        if finite(sx) and finite(sy)then return sx,sy,depth end
+    end
+end
+local function calibrate(s,nativeProject,state)
     local forward,right,up=basis(state.cachedRotation)
     local function probe(depth,horizontal,vertical)
         local p=state.cachedPosition
@@ -107,20 +119,59 @@ function M.new(s,nativeProject)
     end
     local after=snapshot(s)
     if not unchanged(state,after)then return nil,'camera_changed_during_calibration' end
-    forward,right,up=basis(state.orientation)
-    local position=state.position
-    return function(world)
-        local p=point(world)
-        if not p then return end
-        local x,y,z=p.X-position.X,p.Y-position.Y,p.Z-position.Z
-        local depth=x*forward.X+y*forward.Y+z*forward.Z
-        -- Never divide through the camera eye/near plane or mirror targets
-        -- behind the mount into the visible screen.
-        if not finite(depth) or depth<=1 then return end
-        local h=(x*right.X+y*right.Y+z*right.Z)/depth
-        local v=(x*up.X+y*up.Y+z*up.Z)/depth
-        local sx,sy=x0+rx*h+ux*v,y0+ry*h+uy*v
-        if finite(sx) and finite(sy)then return sx,sy,depth end
+    return {x=x0,y=y0,rx=rx,ry=ry,ux=ux,uy=uy}
+end
+function M.new(s,nativeProject)
+    if type(nativeProject)~='function'then return nil,'native_projection_unavailable' end
+    local state,reason=snapshot(s)
+    if not state then return nil,reason end
+    local lens; lens,reason=calibrate(s,nativeProject,state)
+    if not lens then return nil,reason end
+    return projector(state,lens)
+end
+local function key(s,state,width,height)
+    local component=read(read(s,'camera'),'CameraComponent')
+    local world=read(s,'world')
+    local worldID=world and identity(world)
+    if world and not worldID then return end
+    local function scalar(name)
+        local v=read(component,name)
+        if type(v)=='boolean'or finite(v)then return v end
     end
+    return {session=s,pc=state.pcID,camera=state.cameraID,manager=state.managerID,component=state.componentID,
+        world=worldID,width=width,height=height,fov=state.currentFOV,
+        aspect=scalar('AspectRatio'),constrain=scalar('bConstrainAspectRatio'),
+        mode=scalar('ProjectionMode'),ortho=scalar('OrthoWidth')}
+end
+local function sameKey(a,b)
+    if not a or not b then return false end
+    for _,name in ipairs({'session','pc','camera','manager','component','world','width','height','fov','aspect','constrain','mode','ortho'})do
+        if a[name]~=b[name]then return false end
+    end
+    return true
+end
+-- Only the dimensionless lens is reusable. Camera/PCM poses and the view
+-- owner are read again for every camera frame; no projected rectangle or
+-- target geometry crosses this cache. Periodic calibration also catches
+-- projection changes that are not reflected by the public lens fields.
+function M.cached(s,nativeProject,cache,now,width,height,current)
+    if type(cache)~='table'or not finite(now)or not finite(width)or not finite(height)then return nil,'camera_cache_unavailable' end
+    if current and not current()then cache.lens=nil;return nil,'camera_owner_retired' end
+    local state,reason=snapshot(s)
+    if not state then cache.lens=nil;return nil,reason end
+    local stamp=key(s,state,width,height)
+    if not stamp then cache.lens=nil;return nil,'camera_world_unavailable' end
+    if current and not current()then cache.lens=nil;return nil,'camera_owner_retired' end
+    local lens=cache.lens
+    if not lens or not sameKey(cache.key,stamp)or not finite(cache.at)or now<cache.at or now>=cache.at+.25 then
+        lens,reason=calibrate(s,nativeProject,state)
+        if not lens or current and not current()then cache.lens=nil;return nil,reason or'camera_owner_retired' end
+        cache.key,cache.lens,cache.at=stamp,lens,now
+    end
+    local function owned()
+        local latest=snapshot(s,true)
+        return latest~=nil and sameKey(stamp,key(s,latest,width,height))and(not current or current())
+    end
+    return projector(state,lens),nil,owned
 end
 return M

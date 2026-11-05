@@ -1,4 +1,5 @@
 #pragma once
+#include "native_concussion_updated.h"
 // Installed KismetMaterialLibrary SetScalarParameterValue -> native collection
 // instance setter. Gate the exact world/asset/FName lease before its uniform
 // resource update; later game writes cannot revive concussion/suppression blur.
@@ -142,10 +143,11 @@ bool __fastcall concussionSetterHook(void* instance,std::uint64_t name,float val
 }
 BOOL CALLBACK initializeConcussion(PINIT_ONCE,void*,void**) {
     const auto game=GetModuleHandleW(nullptr);const auto image=reinterpret_cast<const unsigned char*>(game);
-    if (!verifiedImageIdentity(game) || !concussionProfileBytes(image)) {concussion.error=2;return TRUE;}
+    const bool updated=nativeGameBuild(game)==NativeGameBuild::Updated;
+    if (updated?!concussionUpdatedProfileBytes(image):(!verifiedImageIdentity(game)||!concussionProfileBytes(image))) {concussion.error=2;return TRUE;}
     if (!state.ready) {concussion.error=3;return TRUE;}
-    concussionArrayGlobals={reinterpret_cast<std::uintptr_t>(image)+0xa0e68d0,reinterpret_cast<std::uintptr_t>(image)+0xa0e68e4};
-    auto target=const_cast<unsigned char*>(image)+concussionSetterRva;
+    concussionArrayGlobals={reinterpret_cast<std::uintptr_t>(image)+(updated?updatedConcussionChunksRva:0xa0e68d0),reinterpret_cast<std::uintptr_t>(image)+(updated?updatedConcussionCountRva:0xa0e68e4)};
+    auto target=const_cast<unsigned char*>(image)+(updated?updatedConcussionSetterRva:concussionSetterRva);
     if (MH_CreateHook(target,reinterpret_cast<void*>(&concussionSetterHook),reinterpret_cast<void**>(&originalConcussionSetter))!=MH_OK) {concussion.error=4;return TRUE;}
     if (MH_EnableHook(target)!=MH_OK) {MH_RemoveHook(target);concussion.error=6;return TRUE;}
     concussion.ready=true;return TRUE;

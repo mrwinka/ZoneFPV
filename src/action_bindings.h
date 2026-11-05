@@ -184,6 +184,7 @@ public:
 
 class RuntimeActions {
     bool initialized_=false,controllerReady_=false;
+    bool visualHeld_=false,pilotHeld_=false;
     unsigned device_=0;int backend_=-1;
     Bindings bindings_{};
     std::array<bool,actionCount> previousDown_{},previousEligible_{},axisPending_{},axisDelivered_{},activated_{},held_{},delayedNeedsPrime_{};
@@ -191,6 +192,8 @@ class RuntimeActions {
     std::array<DWORD,actionCount> axisOrigin_{};
 public:
     const std::array<bool,actionCount>& held()const{return held_;}
+    bool visualHeld()const{return visualHeld_;}
+    bool pilotHeld()const{return pilotHeld_;}
     std::array<bool,actionCount> poll(const Bindings& bindings,const Sample& sample,bool gameFocus,bool menuFocus,bool blocked,ULONGLONG now){
         std::array<bool,actionCount> result{};
         const auto connected=fresh(sample.controller,now);
@@ -232,6 +235,26 @@ public:
             held_[action]=eligible&&activated_[action]&&held;
             previousDown_[action]=held;previousEligible_[action]=eligible;
         }
+        // Only a previously activated visual hold can cross our own menu.
+        // It still follows a fresh physical binding, never the delayed hold
+        // grace or a new press made while menu/capture/focus is blocking.
+        const bool visualPhysical=axisCode(bindings[7])
+            ? fresh(sample.controller,now)&&axisHeld(bindings[7],sample.controller.axes[(bindings[7]-3001)/3],visualHeld_)
+            : down(bindings[7],sample,now);
+        if(bindingsChanged||blocked||!(gameFocus||menuFocus)||
+            (controllerCode(bindings[7])&&deviceChanged)||!visualPhysical)visualHeld_=false;
+        else visualHeld_=visualHeld_||held_[7];
+        // Pilot hold is session liveness, not a new flight/menu action. Keep
+        // only an already eligible press through our menu or foreign focus,
+        // following the same physical binding/device. Never acquire a hold
+        // while blocked, and retain only the existing750ms controller grace.
+        const bool pilotController=controllerCode(bindings[1]);
+        const bool pilotPhysical=axisCode(bindings[1])
+            ? connected&&axisHeld(bindings[1],sample.controller.axes[(bindings[1]-3001)/3],pilotHeld_)
+            : down(bindings[1],sample,now);
+        if(bindingsChanged||(pilotController&&deviceChanged)||
+            (!pilotPhysical&&!(pilotController&&delayed&&pilotHeld_)))pilotHeld_=false;
+        else pilotHeld_=pilotHeld_||held_[1];
         initialized_=true;bindings_=bindings;controllerReady_=connected||delayed;
         device_=sample.controller.device;backend_=sample.controller.backend;
         return result;

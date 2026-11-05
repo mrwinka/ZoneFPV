@@ -43,6 +43,14 @@ function M.step(b,state,cfg,dt)
     local angular=state.omega or {}
     local manoeuvre=math.min(40,((angular.x or 0)^2+(angular.y or 0)^2+(angular.z or 0)^2)*.12)
     local requested=10+induced+profile+(thrust>0 and manoeuvre or 0)
+    local physics=state.aircraftPhysics
+    if physics and physics.enabled and finite(physics.rotorPowerW)then
+        -- The experimental mixer supplies actual unequal rotor load. Its power
+        -- already includes collective and correction work, including throttle 0;
+        -- adding the legacy angular-speed surrogate would count it twice.
+        requested=10+(not b.depleted and math.max(0,physics.rotorPowerW)or 0)
+    end
+    b.requestedPowerW=requested
     local cold=1+math.max(0,20-b.temperatureC)*.025
     local resistance=b.cells*.004*(1500/b.capacity)^.85*(1+1.8*(1-soc)^3)*cold
     local effective=math.max(.1,voc-b.polarization)

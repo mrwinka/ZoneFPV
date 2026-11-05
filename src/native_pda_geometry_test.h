@@ -28,7 +28,7 @@ struct PdaFixture {
         for (unsigned i=0;i<4;++i) {
             put(6+i,0x20,address(owners[i]));put(6+i,0xb0,0x400u|(i?0x2000u:0u));
             put(6+i,0xb4,static_cast<unsigned char>(counts[i]));put(6+i,0xb6,static_cast<std::uint16_t>(sizes[i]));
-            put(6+i,0xb8,static_cast<std::uint16_t>(returns[i]));put(6+i,0xd8,pdaGeometryProfile.image+pdaThunkRvas[i]);
+            put(6+i,0xb8,static_cast<std::uint16_t>(returns[i]));put(6+i,0xd8,pdaGeometryProfile.image+pdaGeometryProfile.thunks[i]);
             put(6+i,0x50,propertyAddress(firsts[i]));
         }
         constexpr unsigned propertySizes[]={56,56,16,56,16,16,16},offsets[]={0,0,56,0,56,72,0};

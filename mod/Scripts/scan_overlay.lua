@@ -7,6 +7,20 @@ M.projection=here and dofile(here..'scan_projection.lua')
 M.targets=here and dofile(here..'world_experiments.lua')
 M.view=here and dofile(here..'scan_view.lua')
 local lastGeneration=0
+-- Scalar timings only. A phase is closed even when publication returns early;
+-- no actor/widget references or cross-callback validation are retained here.
+local scannerTimingFields={'setupMs','projectionMs','geometryMs','metadataMs','rowsMs','diagnosticsMs','viewMs','publicationMs'}
+local function scannerPhase(metrics,run,key,maximum)
+    if not metrics or metrics._run~=run then return end
+    local now=os.clock()
+    if metrics._phase then
+        local elapsed=math.max(0,(now-metrics._phaseAt)*1000)
+        local total=metrics[metrics._phase]+elapsed
+        metrics[metrics._phase]=total
+        metrics[metrics._phaseMaximum]=math.max(metrics[metrics._phaseMaximum]or 0,total)
+    end
+    metrics._phase,metrics._phaseMaximum,metrics._phaseAt=key,maximum,now
+end
 -- W_BinocularsView's serialized faction map, including its explicit NULL
 -- Mutant entry. Match numeric FNames; never stringify live native names.
 local factionMap={Duty=3,Bandits=1,Corpus=2,Freedom=4,FreeStalkers=6,Mercenaries=7,
@@ -31,6 +45,24 @@ local function valid(o)return call(o,'IsValid')==true end
 local function point(v)
     local x,y,z=read(v,'X'),read(v,'Y'),read(v,'Z')
     if finite(x) and finite(y) and finite(z)then return {X=x,Y=y,Z=z}end
+end
+function M.streamingSourceSnapshot(controller)
+    -- Passive fixed PlayerController Blueprint getters only. The default
+    -- engine source uses the selected view, but the game can override it.
+    -- No source registration, completion wait, range or controller writes.
+    local result={state='controller_unavailable'}
+    if not valid(controller)then return result end
+    local enabled=call(controller,'IsStreamingSourceEnabled')
+    if type(enabled)=='boolean'then result.enabled=enabled end
+    local location,rotation={},{}
+    local ok=pcall(invoke,controller,'GetStreamingSourceLocationAndRotation',location,rotation)
+    if ok then
+        result.location=point(location)
+        local pitch,yaw,roll=read(rotation,'Pitch'),read(rotation,'Yaw'),read(rotation,'Roll')
+        if finite(pitch)and finite(yaw)and finite(roll)then result.rotation={Pitch=pitch,Yaw=yaw,Roll=roll}end
+    end
+    result.state=result.location and result.rotation and result.enabled~=nil and'ready'or'getter_unavailable'
+    return result
 end
 local function clamp(x)return math.max(0,math.min(1,x))end
 local function same(a,b)
@@ -66,11 +98,17 @@ local function capsuleBounds(actor)
     return center,{X=radius+segment*math.abs(up.X)/length,
         Y=radius+segment*math.abs(up.Y)/length,Z=radius+segment*math.abs(up.Z)/length}
 end
-local function currentBounds(actor,center,extent)
+local function clearOutput(out)
+    for key in next,out do rawset(out,key,nil)end
+    return out
+end
+local function currentBounds(actor,center,extent,outputs)
     if read(actor,'GetActorBounds')==nil then return center,extent end
-    local liveCenter,liveExtent={},{}
+    local liveCenter,liveExtent=clearOutput(outputs.center),clearOutput(outputs.extent)
     local ok=pcall(function()actor:GetActorBounds(true,liveCenter,liveExtent,false)end)
-    liveCenter=ok and point(liveCenter);liveExtent=ok and point(liveExtent)
+    local centerValue,extentValue=ok and point(liveCenter),ok and point(liveExtent)
+    clearOutput(liveCenter);clearOutput(liveExtent)
+    liveCenter,liveExtent=centerValue,extentValue
     if liveCenter and liveExtent and liveExtent.X>0 and liveExtent.Y>0 and liveExtent.Z>0
         and math.max(liveExtent.X,liveExtent.Y,liveExtent.Z)<10000 then return liveCenter,liveExtent end
     return capsuleBounds(actor)
@@ -87,13 +125,7 @@ local function projectedPose(points,project)
     if right<=left or bottom<=top then return end
     return left,top,right,bottom
 end
-local function skeletalBounds(actor,names,project,marker,center,extent,stabilize)
-    local mesh
-    if M.targets.markerMesh then
-        mesh=M.targets.markerMesh(actor,marker)
-        if not mesh then return false end
-    else mesh=read(actor,'Mesh')end
-    if not valid(mesh) or not names then return end
+local function skeletalPoints(mesh,names,center,extent)
     local points={}
     local low,high={X=math.huge,Y=math.huge,Z=math.huge},{X=-math.huge,Y=-math.huge,Z=-math.huge}
     local reach=math.max(extent.X,extent.Y,extent.Z)*4+100
@@ -109,6 +141,19 @@ local function skeletalBounds(actor,names,project,marker,center,extent,stabilize
         points[#points+1]=p
     end
     if math.max(high.X-low.X,high.Y-low.Y,high.Z-low.Z)<=1 then return end
+    return points
+end
+local function skeletalBounds(actor,names,project,marker,center,extent,stabilize,sample)
+    local mesh
+    if M.targets.markerMesh then
+        mesh=M.targets.markerMesh(actor,marker)
+        if not mesh then return false end
+    else mesh=read(actor,'Mesh')end
+    if not valid(mesh) or not names then return end
+    local points
+    if sample then points=sample(mesh,function()return skeletalPoints(mesh,names,center,extent)end)
+    else points=skeletalPoints(mesh,names,center,extent)end
+    if not points then return end
     -- A genuine posed skeleton outside this camera stays hidden. A collapsed
     -- screen silhouette is unavailable, independently of its world pose.
     local left,top,right,bottom=projectedPose(points,project)
@@ -164,11 +209,24 @@ local function possiblyVisible(center,extent,project)
     if front<8 then return true end -- A near-plane intersection needs live geometry.
     return right>0 and left<1 and bottom>0 and top<1
 end
-function M.new(root,flight,cfg,log)
+local function candidateVisible(marker,project)
+    local actor=marker.actor
+    -- This is only a cheap rejection, never publication authority. A fresh
+    -- transform lets a teleported actor enter the view immediately; expensive
+    -- world/name/mesh checks still run before any visible target is accepted.
+    if not valid(actor)or call(actor,'HasAnyFlags',0x18030)==true
+        or call(actor,'IsActorBeingDestroyed')==true then return false end
+    local current=point(call(actor,'K2_GetActorLocation'))
+    local old,center,extent=point(marker.actorPosition),point(marker.position),point(marker.extent)
+    if not current or not old or not center or not extent then return false end
+    if possiblyVisible({X=center.X+current.X-old.X,Y=center.Y+current.Y-old.Y,Z=center.Z+current.Z-old.Z},extent,project)then return current,true end
+    return false,true
+end
+function M.new(root,flight,cfg,log,canPrewarmIcon)
     local seq,nextWrite,wasActive,hadMarkers=0,0,false,false
     local slots={root..'scan-frame-a.txt',root..'scan-frame-b.txt'}
     local initialized,publicationUnavailable=false,false
-    local view=M.view and M.view.new(log)
+    local view=M.view and M.view.new(log,canPrewarmIcon,root)
     local nativeView,nextNativeHeartbeat=false,0
     local generation=math.max(lastGeneration+1,os.time()*1000000+math.floor((os.clock()%1)*1000000))
     -- Reloads may occur within one second, or after a wall-clock adjustment.
@@ -202,7 +260,10 @@ function M.new(root,flight,cfg,log)
     end
     local width,height,layout,layoutChecked,unavailable=0,0,nil,false,false
     local native,metadataSession,nextMetadata,metadata,metadataOwners= nil,nil,0,{},{}
-    local poseSession,poses=nil,{}
+    local poseSession,poses,poseSamples,rejectedPoseSamples=nil,{},{},{}
+    local lensCache,publicationSerial={},0
+    -- Numeric OutParm holders are private to this writer and in-flight depth.
+    local outputHolders,publicationDepth={},0
     local function stabilizePose(marker,position,points,mesh,now)
         local key=marker.identityAddress
         if not finite(key) or key<=0 or key%1~=0 then return end
@@ -287,15 +348,37 @@ function M.new(root,flight,cfg,log)
         end
         return false
     end
-    return function(now,s)
-        if not prepare()then if view then view:hide()end;return end
-        if s~=poseSession then poseSession=s;poses={} end
+    local function updateView(metrics,run,s,rows,context)
+        local before=s and s.scannerViewPerformance
+        local superseded=before and before.supersededSamples or 0
+        if metrics and metrics._run==run then metrics.viewUpdated=true end
+        local result=view:update(s,rows,width,height,context)
+        if metrics and metrics._run==run then
+            local after=s and s.scannerViewPerformance
+            metrics.viewBreakdownFresh=after~=nil and (after.supersededSamples or 0)==superseded
+        end
+        return result
+    end
+    local function publish(now,s,metrics,run,outputs,retire,context)
+        publicationSerial=publicationSerial+1
+        local serial=publicationSerial
+        local pc,camera,world,worldState=s and s.pc,s and s.camera,s and s.world,s and s.worldExperiments
+        local function current()
+            return serial==publicationSerial and poseSession==s and(not s or
+                s.pc==pc and s.camera==camera and s.world==world and s.worldExperiments==worldState)
+        end
+        if not s and retire and view and type(view.retire)=='function'then view:retire(context)end
+        if serial~=publicationSerial then return end
+        if not prepare()then if view then scannerPhase(metrics,run,'viewMs','viewMaxMs');view:hide(context or s and(s.ownerContext or s))end;return end
+        if s~=poseSession then poseSession=s;poses={};poseSamples={};rejectedPoseSamples={};lensCache={} end
         local active=s~=nil
         local markers=active and s.worldExperiments and s.worldExperiments.markers or {}
         -- The current camera is applied in EngineTickPre. Publish on every
         -- camera frame; only an empty scanner uses slow idle housekeeping.
         if #markers==0 and not hadMarkers and now<nextWrite and active==wasActive then
-            if view then view:update(s,{},width,height)end
+            if view then
+                scannerPhase(metrics,run,'viewMs','viewMaxMs');updateView(metrics,run,s,{},context)
+            end
             return
         end
         hadMarkers=#markers>0
@@ -305,7 +388,6 @@ function M.new(root,flight,cfg,log)
             diagnosticSession=s;nextDiagnostic=now+1
             diagnostic={selected=0,valid=0,published=0,geometryRejected=0,colliderFallback=0,viewCulled=0}
         end
-        local worldState=active and s.worldExperiments
         local diagnose=log and worldState and worldState.options and worldState.options.characters
         local rows={}
         local candidates={}
@@ -316,34 +398,49 @@ function M.new(root,flight,cfg,log)
                 candidates[#candidates+1]=marker
             end
         end
+        if metrics and metrics._run==run then metrics.candidates=#candidates end
         if s~=metadataSession then metadataSession=s;metadata={};metadataOwners={};nextMetadata=0 end
-        local drawable={}
+        local drawable,projectionCurrent={},nil
+        local nextPoseSamples={}
+        -- Successful offscreen shapes have their own sixteen-entry lane.
+        -- They never evict a displayed shape or retain projected visibility.
+        local nextRejectedSamples,rejectedMarkers,rejectedSampleCount={},{},0
         if active and #candidates>0 and valid(s.pc) and dimensions(s)then
             local calls,failed=0,false
             local function nativeProject(position)
-                if not valid(s.pc)then failed=true;return end
-                local screen={}
+                if not current()or not valid(s.pc)then failed=true;return end
+                local screen=clearOutput(outputs.screen)
                 local ok,visible=pcall(function()
                     return s.pc:ProjectWorldLocationToScreen(position,screen,true)
                 end)
                 calls=calls+1
-                if not ok then failed=true;return end
                 local x,y=read(screen,'X'),read(screen,'Y')
+                clearOutput(screen)
+                if not ok then failed=true;return end
                 if visible==true and finite(x) and finite(y)then return x/width,y/height end
             end
-            local ok,project,reason=pcall(M.projection.new,s,nativeProject)
+            scannerPhase(metrics,run,'projectionMs','projectionMaxMs')
+            local make=M.projection.cached or M.projection.new
+            local ok,project,reason,owned=pcall(make,s,nativeProject,lensCache,now,width,height,current)
+            projectionCurrent=owned
             if not ok then reason=tostring(project);project=nil end
+            if not current()then return end
             if diagnose then diagnostic.projection=project and 'ready' or reason or 'unavailable' end
             if not project and not failed and reason~='camera_lens_pending' and not projectionFailures[reason or 'unknown']then
                 projectionFailures[reason or 'unknown']=true
                 if log then log('Scanner projection unavailable: '..tostring(reason or 'unknown'))end
             end
+            scannerPhase(metrics,run,'geometryMs','geometryMaxMs')
             for _,marker in ipairs(project and candidates or {})do
+                if not current()then return end
                 local actor=marker.actor
                 -- Read this actor's transform again at publication time. A
                 -- pooled/streamed actor cannot reuse old geometry or identity.
-                if M.targets.markerCurrent(s,marker)then
+                local preliminary,coarse=candidateVisible(marker,project)
+                if diagnose and marker.type<=2 and coarse and not preliminary then diagnostic.viewCulled=diagnostic.viewCulled+1 end
+                if preliminary and current()and M.targets.markerCurrent(s,marker)and current()then
                     if diagnose and marker.type<=2 then diagnostic.valid=diagnostic.valid+1 end
+                    local publicationCurrent=current
                     local current=point(call(actor,'K2_GetActorLocation'))
                     local old,center,extent=point(marker.actorPosition),point(marker.position),point(marker.extent)
                     if current and old and center and extent then
@@ -351,18 +448,46 @@ function M.new(root,flight,cfg,log)
                         -- Cache refresh has its own bounded schedule. Read the
                         -- genuine actor position before culling so movement or
                         -- a teleport cannot hide a target behind its old center.
-                        local visible=possiblyVisible(center,extent,project)
+                        local visible=current.X==preliminary.X and current.Y==preliminary.Y and current.Z==preliminary.Z
+                            or possiblyVisible(center,extent,project)
                         if diagnose and marker.type<=2 and not visible then diagnostic.viewCulled=diagnostic.viewCulled+1 end
                         if failed then break end
                         if visible then
                             -- Characters fall back only to their current genuine
                             -- collider; a cached capsule cannot revive a stale pose.
                             local liveCenter,liveExtent=center,extent
-                            if marker.type<=2 then liveCenter,liveExtent=currentBounds(actor,center,extent)end
+                            if marker.type<=2 then liveCenter,liveExtent=currentBounds(actor,center,extent,outputs)end
                             local x,y,w,h,pose
                             if marker.type==1 then
                                 x,y,w,h,pose=skeletalBounds(actor,bones,project,marker,liveCenter or center,liveExtent or extent,
-                                    function(points,mesh)return stabilizePose(marker,current,points,mesh,now)end)
+                                    function(points,mesh)return stabilizePose(marker,current,points,mesh,now)end,
+                                    function(mesh,capture)
+                                        -- Only pose shape is sampled. Every use still follows the
+                                        -- current actor/mesh proof and live bounds above; actor
+                                        -- translation and this camera's projection stay current.
+                                        local key=marker.identityAddress
+                                        local cacheable=finite(key)and key>0 and key<9007199254740991 and key%1==0
+                                            and liveCenter~=nil and liveExtent~=nil
+                                        local old=cacheable and(poseSamples[key]or rejectedPoseSamples[key])
+                                        local age=old and now-old.time or -1
+                                        local ok,matches=pcall(function()return old and old.actor==actor and old.entry==marker.entry
+                                            and old.world==marker.world and old.name==marker.identityName and old.mesh==mesh end)
+                                        if ok and matches and age>=0 and age<.1 and math.max(math.abs(current.X-old.position.X),
+                                            math.abs(current.Y-old.position.Y),math.abs(current.Z-old.position.Z))<=1000 then
+                                            local points={}
+                                            for i,p in ipairs(old.offsets)do points[i]={X=current.X+p.X,Y=current.Y+p.Y,Z=current.Z+p.Z}end
+                                            nextPoseSamples[key]=old
+                                            return points
+                                        end
+                                        local points=capture()
+                                        if points and cacheable and publicationCurrent()then
+                                            local offsets={}
+                                            for i,p in ipairs(points)do offsets[i]={X=p.X-current.X,Y=p.Y-current.Y,Z=p.Z-current.Z}end
+                                            nextPoseSamples[key]={actor=actor,entry=marker.entry,world=marker.world,name=marker.identityName,
+                                                mesh=mesh,position=current,offsets=offsets,time=now}
+                                        end
+                                        return points
+                                    end)
                             end
                             -- nil means skeleton unavailable; false means a
                             -- genuine skeleton is outside this camera's view.
@@ -371,6 +496,14 @@ function M.new(root,flight,cfg,log)
                                 x,y,w,h=M.bounds(liveCenter,liveExtent,project)
                             end
                             if failed then break end
+                            if not x and marker.type==1 and rejectedSampleCount<16 then
+                                local key=marker.identityAddress
+                                local sample=nextPoseSamples[key]
+                                if sample and not nextRejectedSamples[key]then
+                                    nextRejectedSamples[key]=sample;rejectedMarkers[key]=marker
+                                    rejectedSampleCount=rejectedSampleCount+1
+                                end
+                            end
                             local p=s.flight and s.flight.p
                             local d=p and math.sqrt((current.X/100-p.x)^2+(current.Y/100-p.y)^2+(current.Z/100-p.z)^2)
                             if x and marker.type and marker.type>=1 and marker.type<=4 and finite(d) and d>=0 then
@@ -387,18 +520,22 @@ function M.new(root,flight,cfg,log)
                     end
                 end
             end
+            if not current()then return end
             if failed then
-                drawable={}
+                drawable={};nextRejectedSamples={}
                 if not unavailable then
                     unavailable=true
                     if log then log('Scanner unavailable: native PlayerController.ProjectWorldLocationToScreen API failed.')end
                 end
             end
-            -- Production projection performs five native lens probes; all
+            -- A lens refresh performs five native probes; all
             -- candidate/pose point projections then run locally. The upper
             -- bound also permits direct native projection fixtures.
             assert(calls<=128*22,'scanner projection budget exceeded')
         end
+        if not current()then return end
+        if metrics and metrics._run==run then metrics.drawable=#drawable end
+        scannerPhase(metrics,run,'metadataMs','metadataMaxMs')
         if active and M.nativeBridge and now>=nextMetadata then
             nextMetadata=now+.1
             native=native or M.nativeBridge.new(root)
@@ -413,7 +550,11 @@ function M.new(root,flight,cfg,log)
                         name=marker.identityName,world=marker.world}end
                 end
             end
+            if metrics and metrics._run==run then metrics.metadataActors=#actors end
             if #actors>0 then
+                -- An RPC may revoke a different candidate after its socket
+                -- read. Drop these hints rather than add native guard reads.
+                nextRejectedSamples={}
                 local ok,result,err=pcall(native.metadata,native,s.pawn,actors)
                 metadata=ok and type(result)=='table' and result or {}
                 if not ok or type(result)~='table' then
@@ -422,10 +563,11 @@ function M.new(root,flight,cfg,log)
                 else metadataUnavailable=false end
             else metadata={} end
         end
-        local nextPoses,viewRows={},{}
+        scannerPhase(metrics,run,'rowsMs','rowsMaxMs')
+        local nextPoses,acceptedSamples,viewRows={},{},{}
         for _,item in ipairs(drawable)do
             local marker=item.marker
-            if M.targets.markerCurrent(s,marker)then
+            if current()and M.targets.markerCurrent(s,marker)and current()then
                 local address=call(marker.actor,'GetAddress')
                 local owner=metadataOwners[address]
                 local ok,matches=pcall(function()return owner and owner.actor==marker.actor and owner.entry==marker.entry
@@ -438,12 +580,36 @@ function M.new(root,flight,cfg,log)
                 viewRows[#viewRows+1]={type=marker.type,x=item.x,y=item.y,width=item.width,height=item.height,
                     distance=item.distance,relation=relation,faction=faction}
                 if item.pose then nextPoses[marker.identityAddress]=item.pose end
+                local sample=nextPoseSamples[marker.identityAddress]
+                if sample then acceptedSamples[marker.identityAddress]=sample end
                 if diagnose and marker.type<=2 then diagnostic.published=diagnostic.published+1 end
             end
         end
-        -- Only the at-most-sixteen current visible identities retain history.
+        -- Later candidate getters can revoke an earlier offscreen shape.
+        -- At most sixteen final guards mirror accepted-row authority; no
+        -- socket, bounds, projection result or failed pose is retained.
+        for key,sample in pairs(nextRejectedSamples)do
+            local marker=rejectedMarkers[key]
+            local ok,matches=pcall(function()return marker and sample.actor==marker.actor
+                and sample.entry==marker.entry and sample.world==marker.world
+                and sample.name==marker.identityName and key==marker.identityAddress end)
+            if acceptedSamples[key]or not ok or not matches or not current()
+                or not M.targets.markerCurrent(s,marker)or not current()
+                or M.targets.markerMesh(marker.actor,marker)~=sample.mesh or not current()then
+                nextRejectedSamples[key]=nil
+            end
+        end
+        if not current()then return end
+        -- Only the at-most-sixteen current visible identities retain smoothing.
         -- LOD/collider fallback, disappearance and stale identities drop it.
+        if projectionCurrent and not projectionCurrent()then rows={};viewRows={};nextPoses={};acceptedSamples={};nextRejectedSamples={}end
+        if not current()then return end
         poses=nextPoses
+        -- Only final, currently accepted rows keep a sample. Native socket or
+        -- metadata work may revoke an actor after its initial geometry proof.
+        -- A nested/retired publication cannot overwrite its successor's cache.
+        poseSamples=acceptedSamples;rejectedPoseSamples=nextRejectedSamples
+        scannerPhase(metrics,run,'diagnosticsMs','diagnosticsMaxMs')
         if diagnose and now>=nextDiagnostic then
             nextDiagnostic=now+5
             local found=worldState.scannerDiagnostics or {}
@@ -468,17 +634,27 @@ function M.new(root,flight,cfg,log)
                 local gap=math.sqrt((pawn.X-camera.X)^2+(pawn.Y-camera.Y)^2+(pawn.Z-camera.Z)^2)/100
                 local anchorGap=intended and math.sqrt((pawn.X-intended.X)^2+(pawn.Y-intended.Y)^2+(pawn.Z-intended.Z)^2)/100 or -1
                 local visibility=s.playerVisibility
-                log(string.format('NPC residency: anchor=%s pawn_cm=%.0f,%.0f,%.0f camera_cm=%.0f,%.0f,%.0f camera_gap_m=%.2f anchor_gap_m=%.2f movement_mode=%s tick=%s entry_tick=%s visibility_rejected=%d',
+                local source=M.streamingSourceSnapshot(s.pc)
+                local location,rotation=source.location,source.rotation
+                local sourceGap=location and math.sqrt((location.X-camera.X)^2+(location.Y-camera.Y)^2+(location.Z-camera.Z)^2)/100
+                log(string.format('NPC residency: anchor=%s pawn_cm=%.0f,%.0f,%.0f camera_cm=%.0f,%.0f,%.0f camera_gap_m=%.2f anchor_gap_m=%.2f movement_mode=%s tick=%s entry_tick=%s visibility_rejected=%d wp_source_enabled=%s wp_source_cm=%s wp_source_rot=%s wp_camera_gap_m=%s wp_state=%s',
                     combat and combat.reactionReady and 'combat' or s.npcAnchor and 'streaming' or 'launch',
                     pawn.X,pawn.Y,pawn.Z,camera.X,camera.Y,camera.Z,gap,anchorGap,
                     tostring(read(movement,'MovementMode')),tostring(call(movement,'IsComponentTickEnabled')),
-                    tostring(s.previousMovementTick),visibility and visibility.rejected or 0))
+                    tostring(s.previousMovementTick),visibility and visibility.rejected or 0,
+                    source.enabled==nil and'unavailable'or tostring(source.enabled),
+                    location and string.format('%.0f,%.0f,%.0f',location.X,location.Y,location.Z)or'unavailable',
+                    rotation and string.format('%.2f,%.2f,%.2f',rotation.Pitch,rotation.Yaw,rotation.Roll)or'unavailable',
+                    sourceGap and string.format('%.2f',sourceGap)or'unavailable',source.state))
             end
         end
         -- Game-owned UMG travels through the same rendering/frame-generation
         -- pipeline as the NPC image. The desktop helper must not paint a
         -- second, independently queued set of rectangles over that frame.
-        local gameFrame=view and view:update(s,viewRows,width,height)or false
+        if metrics and metrics._run==run then metrics.rows=#viewRows end
+        scannerPhase(metrics,run,'viewMs','viewMaxMs')
+        local gameFrame=view and updateView(metrics,run,s,viewRows,context)or false
+        if not current()then return end
         if gameFrame then rows={}end
         if gameFrame and nativeView and now<nextNativeHeartbeat then return end
         nativeView=gameFrame
@@ -486,6 +662,7 @@ function M.new(root,flight,cfg,log)
         -- Windows Lua cannot atomically rename over an existing file. Write
         -- alternating slots instead; header/trailer identify complete frames,
         -- and the reader keeps the other coherent slot while this one changes.
+        scannerPhase(metrics,run,'publicationMs','publicationMaxMs')
         local f=io.open(slots[seq%2+1],'w')
         if not f then publicationError();return end
         local token=string.format('%.0f %d',generation,seq)
@@ -493,5 +670,58 @@ function M.new(root,flight,cfg,log)
         local closed=f:close()
         if not ok or not closed then publicationError()else publicationUnavailable=false end
     end
+    local function measuredPublish(now,s,retire,context)
+        local metrics=s and s.scannerPerformance
+        local run
+        if s then
+            if not metrics then metrics={};s.scannerPerformance=metrics end
+            -- Nested publication may retire this sample; only its own scalar
+            -- stamp can finish it. This grants no actor/widget authority.
+            metrics._run=(metrics._run or 0)+1;run=metrics._run
+            for _,key in ipairs(scannerTimingFields)do metrics[key]=0 end
+            metrics.candidates,metrics.drawable,metrics.metadataActors,metrics.rows=0,0,0,0
+            metrics._phase,metrics._phaseMaximum,metrics.viewUpdated,metrics.viewBreakdownFresh=nil,nil,false,false
+        end
+        local started=metrics and os.clock()
+        scannerPhase(metrics,run,'setupMs','setupMaxMs')
+        publicationDepth=publicationDepth+1
+        local outputs=outputHolders[publicationDepth]
+        if not outputs then outputs={center={},extent={},screen={}};outputHolders[publicationDepth]=outputs end
+        local ok,result=pcall(publish,now,s,metrics,run,outputs,retire,context)
+        publicationDepth=publicationDepth-1
+        if not ok then error(result,0)end
+        if metrics and metrics._run==run then
+            scannerPhase(metrics,run,nil,nil)
+            metrics.totalMs=math.max(0,(os.clock()-started)*1000)
+            metrics.totalMaxMs=math.max(metrics.totalMaxMs or 0,metrics.totalMs)
+        elseif metrics then
+            metrics.supersededSamples=(metrics.supersededSamples or 0)+1
+            metrics.supersededMaxMs=math.max(metrics.supersededMaxMs or 0,math.max(0,(os.clock()-started)*1000))
+        end
+        return result
+    end
+    local function abandon(context,park)
+        publicationSerial=publicationSerial+1;lensCache={}
+        -- No native UI cleanup or file publication here. The next valid
+        -- session starts without references to departed NPCs/player/widgets.
+        native=nil;metadataSession=nil;metadata={};metadataOwners={};nextMetadata=0;metadataUnavailable=false
+        poseSession=nil;poses={};poseSamples={};rejectedPoseSamples={};layout=nil;layoutChecked=false;width,height=0,0
+        diagnosticSession=nil;diagnostic=nil;nextDiagnostic=0;projectionFailures={}
+        wasActive=false;hadMarkers=false;nativeView=false;nextNativeHeartbeat=0;nextWrite=0
+        -- Clear departed NPC graphs before a native retirement callback can
+        -- publish a newer invocation. Loading has no fresh cleanup authority.
+        if view then
+            if park==true and type(view.park)=='function'then view:park()
+            elseif context and type(view.retire)=='function'then view:retire(context)
+            elseif type(view.abandon)=='function'then view:abandon()end
+        end
+    end
+    -- Preserve the public callable publisher; lifecycle owners may keep the
+    -- second return value for a pure-Lua epoch barrier instead of publish(nil).
+    local function prewarm(context,now)
+        if view and type(view.prewarm)=='function'then return view:prewarm(context,now)end
+        return false
+    end
+    return measuredPublish,abandon,prewarm
 end
 return M

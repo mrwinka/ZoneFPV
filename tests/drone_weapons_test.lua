@@ -633,3 +633,17 @@ if baselinePath and baselinePath~=''then
 end
 print('PASS mode3 independent drop+impact payloads, exhausted ammo retains impact, post-impact released fuses survive, combined failure/world rollback, mode2/mode3 sustained20-drop bursts, release9/setup12 call bounds, registered-main-state preparation, packed out-bool/userdata thresholds, native once-only explosions and legacy settings')
 print('drone weapons test: PASS (immediate independent gravity drop, no drone XY/ascent inheritance, moving owner/proxy/camera cannot tow body, collision-only position/velocity corrections, explicit physical world collision/CCD survives construction, low-hover release clearance, high-speed thin-floor/lateral-wall sweeps, fuse-frame above-ground explosion, null-wrapper crash regression, missing AssetRegistry API fallback, lazy native class loading, native physics/meshes, two grenade types, 20 power prototypes, pause-aware fuse, independent post-flight ownership, atomic ammo, bounded actors, exactly-once explosions)')
+world=object({time=0});s=session(world);state=M.start(s,{mode=2,charges=0},gameplay)
+assert(M.drop(s,gameplay),'epoch fixture must contain a genuinely released projectile')
+local retiredReads=0
+for _,list in ipairs({actors,components})do
+    for _,old in ipairs(list)do
+        for key,value in pairs(old)do
+            if type(value)=='function'then old[key]=function()retiredReads=retiredReads+1;error('retired projectile accessed')end end
+        end
+    end
+end
+M.abandon(s);M.abandon(s);M.abandon(nil)
+local freshWorld=object({time=10});M.update(0,gameplay,nil,freshWorld)
+assert(retiredReads==0 and s.weapons==nil,'abandon must forget released fuses, ready/recycled pools and native actor caches without cleanup')
+print('PASS real released-projectile/pool epoch abandonment: zero old native reads during disposal and the next world update')

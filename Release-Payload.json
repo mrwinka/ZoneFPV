@@ -1,0 +1,602 @@
+{
+  "schema": 1,
+  "release": "0.3.0-rc3",
+  "files": [
+    {
+      "path": "mod/fonts/betaflight.mcm",
+      "sha256": "0f0efce4301c1670b9d62db97099a24de5494550b407b75ca66b40eda0a8fe6f"
+    },
+    {
+      "path": "mod/fonts/font-previews/font-0.png",
+      "sha256": "8c59089452dd3d248c679a3d4aada2b1059e97d6c09d09edd12c319013939427"
+    },
+    {
+      "path": "mod/fonts/font-previews/font-1.png",
+      "sha256": "55649218ba6d6a6da6b6b6bcf4ace43b32341f76bad838af339f9c1adb355e1d"
+    },
+    {
+      "path": "mod/fonts/font-previews/font-2.png",
+      "sha256": "b40fb22974bb8b6d71b8717ad555127691605f8e6fe5037b484896b066f1adb1"
+    },
+    {
+      "path": "mod/fonts/font-previews/font-3.png",
+      "sha256": "45718a66e9641ffa9dc2f564995e173763903d030ce0ce9ea29abcfa2fafca3b"
+    },
+    {
+      "path": "mod/fonts/font-previews/font-4.png",
+      "sha256": "41375cddb8bc0a872cb871157640c07460b1af763c5fca6c6618aa262b51383e"
+    },
+    {
+      "path": "mod/fonts/font-previews/font-5.png",
+      "sha256": "a2f27e4f1516376ea4846c5bd5a45b588e492dfe86877f464c44f1f439fa0fd5"
+    },
+    {
+      "path": "mod/fonts/font-previews/font-6.png",
+      "sha256": "c8cf34b9056136bc348ded5645a2f2fe109eb57e15cd0ac612a593a8d87a8008"
+    },
+    {
+      "path": "mod/fonts/font-previews/font-7.png",
+      "sha256": "2bc41b66e1070df75dd580499c923aa33414241ca5c09bb77923cfe3c89e1c4b"
+    },
+    {
+      "path": "mod/fonts/LICENSE-Betaflight.txt",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    },
+    {
+      "path": "mod/fonts/README.txt",
+      "sha256": "51b3b2612bc2a9df8ca5df428092b0ebb5cfd146050dadf37957f5a969c1371b"
+    },
+    {
+      "path": "mod/icons/binoculars/bandits.mask",
+      "sha256": "42446d66d7594ddad4b383442032b50b6d5ccd0f3d15277a1790512fd8daaf00"
+    },
+    {
+      "path": "mod/icons/binoculars/bandits.png",
+      "sha256": "b0438a87e3af4abf979374f4d0614ca121d137634e35284790548d6ad1524a62"
+    },
+    {
+      "path": "mod/icons/binoculars/corpus.mask",
+      "sha256": "97325c6e61550a6ab5368616dfd30200b50a91e50dea411dbf1dc60d9ee5ea6a"
+    },
+    {
+      "path": "mod/icons/binoculars/corpus.png",
+      "sha256": "6fa0b64175a724a9747ede009dcab1e189855a732b7bab9a170832183ba0cde9"
+    },
+    {
+      "path": "mod/icons/binoculars/duty.mask",
+      "sha256": "618a40835da9c8e4011c92cbd9382e2fecec3daa56077bafea5da41659470950"
+    },
+    {
+      "path": "mod/icons/binoculars/duty.png",
+      "sha256": "2a0bcf1ae3590f7530b4eef6bba98f820c9723fc2d407aacd4be763abd4a4d4c"
+    },
+    {
+      "path": "mod/icons/binoculars/faction_atlas.png",
+      "sha256": "393998b68fe5661604247525b448196a6320d4750626e4d56e0072ee369d39a2"
+    },
+    {
+      "path": "mod/icons/binoculars/freedom.mask",
+      "sha256": "f36385b38bf21048001ac20b361e3dcf729e4954f8d3394b9f705190682b6943"
+    },
+    {
+      "path": "mod/icons/binoculars/freedom.png",
+      "sha256": "861f8db020470805096dfb384c399606a0ad8d370fbf57b24a0e9f23b0ff8f59"
+    },
+    {
+      "path": "mod/icons/binoculars/ipsf.mask",
+      "sha256": "f80e447502d6193530b9194eac8cb706be1372fe8c2fe2f51cb93566e5e20458"
+    },
+    {
+      "path": "mod/icons/binoculars/ipsf.png",
+      "sha256": "3a9a337f9ade2387a387f7e7b2d304bfc8a014776c97f8f3ec6eb9d933ceb2b0"
+    },
+    {
+      "path": "mod/icons/binoculars/loners.mask",
+      "sha256": "190e6a404efb5e5dc26c91462248606ce09ef6fdc0d7516ff81e720125cdda21"
+    },
+    {
+      "path": "mod/icons/binoculars/loners.png",
+      "sha256": "57206117b60365fc1f622630e857c1e104fcaae9ddf771d4fec8e2428a36f22d"
+    },
+    {
+      "path": "mod/icons/binoculars/mercenaries.mask",
+      "sha256": "4c6e07a2f53fb7bc9d00a2b8f9ebd42c46e229aa94988eb6f3008c10b5dcbc89"
+    },
+    {
+      "path": "mod/icons/binoculars/mercenaries.png",
+      "sha256": "fba42c310134cd2aa52b806a182ae6819ac42bc10cf1257ac9502574303095b7"
+    },
+    {
+      "path": "mod/icons/binoculars/monolith.mask",
+      "sha256": "fe6785b121e1a6b1de9a50eeeffa0a3beaeade039e616f057ff92f9496d79c52"
+    },
+    {
+      "path": "mod/icons/binoculars/monolith.png",
+      "sha256": "901806ba4338d26bc9e9ef37f825b9e6bfaf4034763df0061752cf1703b394bd"
+    },
+    {
+      "path": "mod/icons/binoculars/ndichaz.mask",
+      "sha256": "cdd50c4952c5b2730b69de70cf4d7da65100a5da2e2f2d6b35bbcf3e4285846b"
+    },
+    {
+      "path": "mod/icons/binoculars/ndichaz.png",
+      "sha256": "6f0a4fec051b69f96eef01f031bb1f80b6e9fc3e4687c4235e3e9016089bbb55"
+    },
+    {
+      "path": "mod/icons/binoculars/noontide.mask",
+      "sha256": "7fe3b5894a08f92ce3975f4d5ab6d8c2aa8ccb9d8349042652e14a0620752243"
+    },
+    {
+      "path": "mod/icons/binoculars/noontide.png",
+      "sha256": "f2fa242e4f197ac4655ab299ff9d4612f30d3acf4adc306b7675b7c980acab07"
+    },
+    {
+      "path": "mod/icons/binoculars/provenance.json",
+      "sha256": "fa8cf324c453dbde4df70202eecf5a4faeded5b8b7a75b2501ef3eeee5d9dde4"
+    },
+    {
+      "path": "mod/icons/binoculars/scientists.mask",
+      "sha256": "3428f0800c358e91e6bba3f84563883b56c4574f6e030ae5c56986fff55e004e"
+    },
+    {
+      "path": "mod/icons/binoculars/scientists.png",
+      "sha256": "9ce4a4f18dfe2ad371ec1391324ff124707b96a74123075623acf1c9e252b4e8"
+    },
+    {
+      "path": "mod/icons/binoculars/spark.mask",
+      "sha256": "e2769a2819bbe7e81393b5dca37b116958056fdcf056d7b576c7b7ef742fb3ce"
+    },
+    {
+      "path": "mod/icons/binoculars/spark.png",
+      "sha256": "934381a1aa175124daaa9900441bd9328c3e4a633b1a7d86c1a95663e16e8dcb"
+    },
+    {
+      "path": "mod/icons/binoculars/ward.mask",
+      "sha256": "35ea37b05d75295e8d27f768b7a6eeb891542ad1567edd8c3e121b832cae21ae"
+    },
+    {
+      "path": "mod/icons/binoculars/ward.png",
+      "sha256": "aecf9558084874c015b46cc0c198230bf4f84fbbe12651783c65f01b13819c6b"
+    },
+    {
+      "path": "mod/icons/binoculars/x.mask",
+      "sha256": "71f34a91908b5c727548386083a9bd150bd0bd8ae0ac8286fb9bcd9fa6ddf982"
+    },
+    {
+      "path": "mod/icons/binoculars/x.png",
+      "sha256": "237c382d015fadf43ea6c41eafff7d2d29cb735a28e184a2e34574f11cf5abd7"
+    },
+    {
+      "path": "mod/LICENSE-MinHook.txt",
+      "sha256": "6bd35b2e9bdbf4adf026f3623c58dcd448ac4d197f21888e43f0993dbb6d6d4c"
+    },
+    {
+      "path": "mod/Scripts/achievements.lua",
+      "sha256": "399ea0b7742ebc4bd9b6023e6e98b0284c265a39f182a41755a52f12eac11b9c"
+    },
+    {
+      "path": "mod/Scripts/action_bindings.lua",
+      "sha256": "045b911364eb27d36d928ab7c1b1ca48d38333026ec0610225d2cc915fbb9727"
+    },
+    {
+      "path": "mod/Scripts/action_modes.lua",
+      "sha256": "0f2c5b4761877646c593697109499fae52a0df4bb6238a4f2fc98fb57a409b7d"
+    },
+    {
+      "path": "mod/Scripts/ai_guard.lua",
+      "sha256": "d40a25a6f6860a9ce1889ef03ecdb997642afeaafbea6f14e8e2fbdada49b98e"
+    },
+    {
+      "path": "mod/Scripts/aircraft_physics.lua",
+      "sha256": "0646ee427dccaad457b7dc51f6eb5450213715545a0fa1595ca496038bdfc7d9"
+    },
+    {
+      "path": "mod/Scripts/aircraft_profile_fields.inc",
+      "sha256": "64aefaf342b64bbd53c331f3b2ad4ece84fc422e39a98523ecf1c76d15ec199a"
+    },
+    {
+      "path": "mod/Scripts/aircraft_profiles.lua",
+      "sha256": "eecc45197bf3aa0b2e0b0a1fd055c909efa8ec6d7dc8030306331f43d1871397"
+    },
+    {
+      "path": "mod/Scripts/analog.lua",
+      "sha256": "2fbdc20bd0da78692aea4265a8b57c23f5891b872c20256a64f2cbe946d1ec9c"
+    },
+    {
+      "path": "mod/Scripts/anomaly_damage_settings.lua",
+      "sha256": "b59c09e74a687ad2e4a69d61a8597ef459ad448630ba6bb6ec21e562743f7ced"
+    },
+    {
+      "path": "mod/Scripts/anomaly_noise.lua",
+      "sha256": "99773bc340ee018f4243fd04ef378bab532913e00e9e80769ba5bc5ba1df661d"
+    },
+    {
+      "path": "mod/Scripts/artifact_pickup.lua",
+      "sha256": "ce845891ff77f8c105f8d15e94da59145909347e25da00aad6e34d7ec9650f5b"
+    },
+    {
+      "path": "mod/Scripts/artifact_settings.lua",
+      "sha256": "1ad81fcb00d4da32228f0266cd72dbb9486051b90c9dbea200f333c9ad4fdb79"
+    },
+    {
+      "path": "mod/Scripts/asset_loader.lua",
+      "sha256": "82afeb7049b6fed9354951de681ccf0e20cd806b692963b357ab6aafca0bef9e"
+    },
+    {
+      "path": "mod/Scripts/audio.lua",
+      "sha256": "c28037ab35f451ab7bfbff3652a45d8242693da22cb7e592405b5282383e2510"
+    },
+    {
+      "path": "mod/Scripts/battery_settings.lua",
+      "sha256": "c3ddfd6f0166fa6b0209c14a3d82d0cec17124922332390492e9a3c31c615fd9"
+    },
+    {
+      "path": "mod/Scripts/battery.lua",
+      "sha256": "87fa5e1cd31195995bb1ddc667e584259a7bacaa5314788e0af1d936e1c93828"
+    },
+    {
+      "path": "mod/Scripts/binoculars.lua",
+      "sha256": "2542566f2ab48ce802f887fa23425ab5accf359ce029b5ffef434d077af419e1"
+    },
+    {
+      "path": "mod/Scripts/bridge.lua",
+      "sha256": "827034c47654ca57a7143a305b9be78ae573f5c26641eb34dd88a86d05f7eada"
+    },
+    {
+      "path": "mod/Scripts/buttstock_guard.lua",
+      "sha256": "760de5daa2f1c5f978bb7b29233e19269a12521251c43402cd49c5b3138bd9f7"
+    },
+    {
+      "path": "mod/Scripts/config.lua",
+      "sha256": "6c40f8842d338a5be5b7fd0a5e47fb5a8bd2e10d456e3d9458fb6545482c5fe0"
+    },
+    {
+      "path": "mod/Scripts/drone_aggression.lua",
+      "sha256": "dbc3993059c23fc813dcae47e89d013cc6a6ddc97d7d21251c69baa882b27b95"
+    },
+    {
+      "path": "mod/Scripts/drone_collision.lua",
+      "sha256": "fb015905ee0c1b2fb4c7eb96851d7593cb1e69e8715d3ebdf31730f5827b9fe4"
+    },
+    {
+      "path": "mod/Scripts/drone_combat.lua",
+      "sha256": "170437ca38117ad07d5d8fed1cea443ff0ec1c98c2e125802d7205e96bbcfa1c"
+    },
+    {
+      "path": "mod/Scripts/drone_flashlight.lua",
+      "sha256": "98269673ffa397b137f0eb409f57df9dd8f6d5cce383d7a3266e97fb00e26abf"
+    },
+    {
+      "path": "mod/Scripts/drone_weapons.lua",
+      "sha256": "6a8bde702e3de77e959dc6505cdbae789e0eadc0745a781c2448b1693da1d2d2"
+    },
+    {
+      "path": "mod/Scripts/environment_guard.lua",
+      "sha256": "96a2164ade61ff7cb7db72f1fb54abb79ff4b16486346160ca055c9c85e8db9a"
+    },
+    {
+      "path": "mod/Scripts/environment.lua",
+      "sha256": "4b5ac2e1963c0bc57b11a437801ffa57ca8d6074eb3f11052496ff46ab957dc5"
+    },
+    {
+      "path": "mod/Scripts/experiment_link.lua",
+      "sha256": "9e0cddd13b9fcd2803a4069324d9cfc647f8b30edf7d8e17e0c3aaaf522749c1"
+    },
+    {
+      "path": "mod/Scripts/experiments_settings.lua",
+      "sha256": "c6ce953f4d8eb15acae358978e5aa1191def66d01b6675960d49c39dcbe41124"
+    },
+    {
+      "path": "mod/Scripts/external_menu_guard.lua",
+      "sha256": "2fc1bce73d3832f345a4f61de81c22b5f8a2af52c9723e5a839dc4aaabfe15ba"
+    },
+    {
+      "path": "mod/Scripts/feature_settings.lua",
+      "sha256": "c6f88cdc2066d8f1a8d0a475c586de66bab285c6d04e39b94600dac3494c977a"
+    },
+    {
+      "path": "mod/Scripts/flight_journal.lua",
+      "sha256": "3b331b96d2f3a0f17c4e05e5688b6b90cb446b3547ded4b3e4319e693864cb78"
+    },
+    {
+      "path": "mod/Scripts/flight_settings.lua",
+      "sha256": "be6195dcaa8981d406799b48789acc821e4957b345239ba0bd04f08eebe39881"
+    },
+    {
+      "path": "mod/Scripts/flight.lua",
+      "sha256": "5933b5c6ccc5f3e5036b96c5327dfe82c47fbc3c5b4f3fa7319889d15604405f"
+    },
+    {
+      "path": "mod/Scripts/focus_guard.lua",
+      "sha256": "921d5ddbf81a2d4c1189c2dc36a1371badead22f820487022fa8d126d5794b25"
+    },
+    {
+      "path": "mod/Scripts/fpv_particles.lua",
+      "sha256": "13e9b329f637bfec5ec2a08e55bae3c1540972f0d02e33bedc6c94a17bff5e23"
+    },
+    {
+      "path": "mod/Scripts/god_mode.lua",
+      "sha256": "15372f589ae5b4b485ca0c6d2f1413605d7e4de10d3b05b69ab516ea5cb98d7a"
+    },
+    {
+      "path": "mod/Scripts/held_actions.lua",
+      "sha256": "f21bc9f153b5b8b29e53ed4cbc01e42416ab65f52f6044d5cc680746f7bf1d23"
+    },
+    {
+      "path": "mod/Scripts/impact_settings.lua",
+      "sha256": "81badd338fb48ef0150d7bde189185b0401d57d6085e306497feac29be40c859"
+    },
+    {
+      "path": "mod/Scripts/input_reader.lua",
+      "sha256": "77d41bed6dd97954f11aad50e4a08038b1dae5e330362a932f5c734fcb14815e"
+    },
+    {
+      "path": "mod/Scripts/input_stall_guard.lua",
+      "sha256": "56d44a03e99a63f3a9886ffd57a624b84650795044f005dc489b7aad8eec17f6"
+    },
+    {
+      "path": "mod/Scripts/input.lua",
+      "sha256": "a7f0471ce07fad8019b7ed83fd96657d04e09110d1c8506aced585aa0bd4de10"
+    },
+    {
+      "path": "mod/Scripts/leaf_world_visibility.lua",
+      "sha256": "d7710bc64feb06975e6f8a2e80eab2fda2628148d93609c67fe3c3adb7e2c3ce"
+    },
+    {
+      "path": "mod/Scripts/local_controller.lua",
+      "sha256": "c19adc4067457ee2d7da6c3ee74d0b3d8f4c8ad94cc1f7b5b2b8c763f6540570"
+    },
+    {
+      "path": "mod/Scripts/main.lua",
+      "sha256": "23a7ac94f1b63c9984990f9f4c3da831b1abe2415d93fee4300e41e21c6f6be0"
+    },
+    {
+      "path": "mod/Scripts/native_bridge.lua",
+      "sha256": "c23a419f94e5e42a8f835b19c820a533f21cf2807bf526c2e0679b9fdeaee0ca"
+    },
+    {
+      "path": "mod/Scripts/native_geiger.lua",
+      "sha256": "3cb3baf9587e3ffea7b1fd4c69d24c7939a785ca672a95ea8ebf9d7ea969d2bf"
+    },
+    {
+      "path": "mod/Scripts/npc_anchor.lua",
+      "sha256": "a5081a67e2360ea2bda178ca3c45849a36d8bd4462af58f6e9018ff5e9d49f78"
+    },
+    {
+      "path": "mod/Scripts/owner_context.lua",
+      "sha256": "938802b2a400c4de25208981c12769f6ff0202ce35f38125299125ff6522f914"
+    },
+    {
+      "path": "mod/Scripts/pda_geometry.lua",
+      "sha256": "7541634d7972d0eca34ff876c4393f17ae28d46c68fc37850ec4e34a34cd632f"
+    },
+    {
+      "path": "mod/Scripts/pda_lifecycle.lua",
+      "sha256": "784743c4c485d06c4e64f31b781be2f2ab2edaec61f71ed2ceef0dd3f30e7bc9"
+    },
+    {
+      "path": "mod/Scripts/pda_menu.lua",
+      "sha256": "43f45d587eb1f158c0549f33a8ee6de70a02b171da3294e5e40cf2fb98b01db8"
+    },
+    {
+      "path": "mod/Scripts/pda_model.lua",
+      "sha256": "8fbaa33dfc53ce7dd90a3a2d7b314b98c987d98fdef08bbbc8ba03e6b9c93ea7"
+    },
+    {
+      "path": "mod/Scripts/pda_navigation_keys.lua",
+      "sha256": "b485f118b98d10859271c60a2ffcde8717450ed2840a0f81498195b2541553df"
+    },
+    {
+      "path": "mod/Scripts/pda_osd.lua",
+      "sha256": "f51ba159f995bf394a15f780522dcaa6c7ef0b7fa3f9c00f63cde9e124717d19"
+    },
+    {
+      "path": "mod/Scripts/pda_page.lua",
+      "sha256": "f3f9eab6e9b9da60e1ad4aa1d62d9356f8be15c742ba0680722bcbc14d265dc8"
+    },
+    {
+      "path": "mod/Scripts/pda_settings.lua",
+      "sha256": "f4b44a35b0d62f7ad3db0aff2b5adf05389619a52c44fd0a900b56c2e52cc942"
+    },
+    {
+      "path": "mod/Scripts/pda_tab.lua",
+      "sha256": "0a13359bba1ea188da86e9f8d3b9c58a48e2d3248a5f5511dc108a01421e6223"
+    },
+    {
+      "path": "mod/Scripts/pda_text.lua",
+      "sha256": "b12c38b3eac0bb1f59c40c4f6c1f3f1b752952f3f192089247856dad0f2a0bbe"
+    },
+    {
+      "path": "mod/Scripts/pda_theme.lua",
+      "sha256": "d75ee58d4425751d336589c2d11a11b812d618123dca6d22300a9b022ffbd4b0"
+    },
+    {
+      "path": "mod/Scripts/pilot_settings.lua",
+      "sha256": "6b869f33d37a61bfb425556aaf2b5e1d86d46af89e05752d818c02c662221b41"
+    },
+    {
+      "path": "mod/Scripts/player_double.lua",
+      "sha256": "9f394552ff076fa6b11ed992db9125fd146f10d5be9f51e3b41fd53c51d1c7e2"
+    },
+    {
+      "path": "mod/Scripts/player_guard.lua",
+      "sha256": "7fc5c4586158bc06dc0e7c53a97b6a1f3a37d5b60d33b9ffe7387b973e54735f"
+    },
+    {
+      "path": "mod/Scripts/player_ui.lua",
+      "sha256": "4e137c8c3d48041401aa63606aceeede59e373cb10470e177c63e0c38364d5b4"
+    },
+    {
+      "path": "mod/Scripts/player_visibility.lua",
+      "sha256": "1fd2135aaccc17da30625e459f2ebd5da4dbba377681bf94cabc8e0adb613497"
+    },
+    {
+      "path": "mod/Scripts/radio_link.lua",
+      "sha256": "a07935e84427be4db989346c494fae7f957086b17803ee2c8c14ad4c64d403fd"
+    },
+    {
+      "path": "mod/Scripts/radio_obstacles.lua",
+      "sha256": "7e1c5f8727cc0dc08f51c93ba489f5fc787f5c5c9ece0e52223378fa8ed44d44"
+    },
+    {
+      "path": "mod/Scripts/rates.lua",
+      "sha256": "92b9608aa7bc363ddb1e1522016feb3e9cce67e928fccd7fb0983cf9be80755f"
+    },
+    {
+      "path": "mod/Scripts/regional_fog.lua",
+      "sha256": "af92baf607f8503253f9f56c08a7fc6ac6b86b43cd168a63cf1e0d7fa9ff3849"
+    },
+    {
+      "path": "mod/Scripts/resource_guard.lua",
+      "sha256": "a4290c65f1d5d357792ed69a72482528a84fd9546b5553602e7a334fc1e638d0"
+    },
+    {
+      "path": "mod/Scripts/scan_overlay.lua",
+      "sha256": "183f37831aec7f31dfabb2c25b1617ac92b65cbcce3f3dc7c870bade326da2ad"
+    },
+    {
+      "path": "mod/Scripts/scan_projection.lua",
+      "sha256": "136a5c8ff842704c4da7b77bd2184f67758d1d3310d3f3ebd0185221ee2f52a7"
+    },
+    {
+      "path": "mod/Scripts/scan_view.lua",
+      "sha256": "2d114c55dab097faec48e578b93891b10f4c00d3d0b33a2f0be264b592a05d61"
+    },
+    {
+      "path": "mod/Scripts/scheduler.lua",
+      "sha256": "77f4a42ad9cd410ba4e4324d9bc346d54dcb51413132e6e30429445558c2677b"
+    },
+    {
+      "path": "mod/Scripts/telemetry.lua",
+      "sha256": "ed52be2e80b71862ed61d68d2d80905bec3fd1f40d0bb8e534e39dc3b89eb092"
+    },
+    {
+      "path": "mod/Scripts/teleport_guard.lua",
+      "sha256": "756a155d4ded8f8da23a36951c259c2ca5dd341d370eff8b9143036694f9d19f"
+    },
+    {
+      "path": "mod/Scripts/thermal_backend.lua",
+      "sha256": "6e5657586c96c572822ff76c59db5e509b3cb88d3aaf618c26e686d2b6174bbf"
+    },
+    {
+      "path": "mod/Scripts/thermal_component_adapter.lua",
+      "sha256": "c400bf1ab040c4e27043fcffc25514b878d58510423c59464a6c765c9cd3e2dc"
+    },
+    {
+      "path": "mod/Scripts/thermal_component_lease.lua",
+      "sha256": "bdf7d354bd90fb99b890da2ea3a87accccb6d6610848f550c15007c2b4c0fba3"
+    },
+    {
+      "path": "mod/Scripts/thermal_component_retention.lua",
+      "sha256": "321f2945a844cbc5d028e36e455ed567d156afe27368dd05c471aa6353922f31"
+    },
+    {
+      "path": "mod/Scripts/thermal_diagnostic_client.lua",
+      "sha256": "9b139a96b49dc706bb98c6ba351ef9cc5343b141b7a85c4059ed1e7f63723840"
+    },
+    {
+      "path": "mod/Scripts/thermal_diagnostics.lua",
+      "sha256": "d39e5109a3864fb13a90ebd336da8d7036fb0e4e16ad4892c055a34795302c93"
+    },
+    {
+      "path": "mod/Scripts/thermal_material_pool.lua",
+      "sha256": "e89e8ddd83f666a5c87e8b60d5b344c93b1f7e0a0cb76bd5d8c047910148aaa9"
+    },
+    {
+      "path": "mod/Scripts/thermal_native_port.lua",
+      "sha256": "3c890741b718cb2857fa6479d2bc86712eb80956a1a0659e872532c840bca442"
+    },
+    {
+      "path": "mod/Scripts/thermal_surface.lua",
+      "sha256": "1cfa81364750315ee1042cc543faf1466a7cbe8cfd87fbc921bb517ecf1ed58e"
+    },
+    {
+      "path": "mod/Scripts/thermal_wire.lua",
+      "sha256": "a45a5d4582a8ba74a1b0c2efcf73757ea6fd179b0eb0ff0890a28dd7b9df2429"
+    },
+    {
+      "path": "mod/Scripts/vision_asset_specs.lua",
+      "sha256": "dd0902988cdece4ab9274799db56b40fab6cd8debccf1183ab0654e5116fe24f"
+    },
+    {
+      "path": "mod/Scripts/vision_lut.lua",
+      "sha256": "1a4384e6a04ef551ece1689319b829365c221ae15bba832cdd290c610d05897f"
+    },
+    {
+      "path": "mod/Scripts/vision_modes.lua",
+      "sha256": "9826e2558468fbf8d11f69e924580d3371bfcbe9d643d4d7b12ff1eb7a63dab9"
+    },
+    {
+      "path": "mod/Scripts/vision_parts.lua",
+      "sha256": "330aec6bb69b7035b65018e311619312568cb8e729fa0db542f66e1e05fb344d"
+    },
+    {
+      "path": "mod/Scripts/vision_settings.lua",
+      "sha256": "cdf77b44aa21964c482d3bccfa0fcd35469f415d2e9cd0f78c7b6af8724ed8c5"
+    },
+    {
+      "path": "mod/Scripts/vision.lua",
+      "sha256": "16256794033689cc83fa6cefd6fb7eba3018f082132a32252ecc72c88557624a"
+    },
+    {
+      "path": "mod/Scripts/visual_guard.lua",
+      "sha256": "70bca563ee9766181a3b93a67a3c87cbe585eedc8786c8ba46d2a1b8a036a079"
+    },
+    {
+      "path": "mod/Scripts/weapon_settings.lua",
+      "sha256": "6a397b425cda0e8ceeb23652211d21d7a49a732de0ddb03355f3b4da70dbfc8a"
+    },
+    {
+      "path": "mod/Scripts/wind.lua",
+      "sha256": "1ab4acc0a3ca0f11d00f6f58100f9a3419d975abc896c035f18a9e8320cd2342"
+    },
+    {
+      "path": "mod/Scripts/world_distance.lua",
+      "sha256": "caaad17bfedfb692675bf081f90f25f01c401a035e26f9d1a1e2edeb6da86643"
+    },
+    {
+      "path": "mod/Scripts/world_experiments.lua",
+      "sha256": "31796378c55af8e50276148761d1099edd67b98b15597c913ef501230c26fdbd"
+    },
+    {
+      "path": "mod/Scripts/world_freeze.lua",
+      "sha256": "b69ffc724f7276db53a9df2c589068c2296468d491079759acf2e6d9d64dbf86"
+    },
+    {
+      "path": "mod/Scripts/world_options.lua",
+      "sha256": "69f3fe6842611cefba5796fec2cc13901905ca8ce7210c3acf4364e233c84406"
+    },
+    {
+      "path": "mod/Start-Bridge.ps1",
+      "sha256": "3295554d4162c6f8cc492084f46e4f01a35d31afc097e79e58b06f04f9588c84"
+    },
+    {
+      "path": "mod/ZoneFPVInput.exe",
+      "sha256": "8c40d1c957603811a59deee1f7d2b172da6aaf9542e276be7d0857e4c8cd6ff5"
+    },
+    {
+      "path": "mod/ZoneFPVNative.dll",
+      "sha256": "3dd8b42f34621d4a6d7d121c0b261798839f659a28c1d9df85b1a70f4ccf0f59"
+    },
+    {
+      "path": "mod/ZoneFPVSensory.dll",
+      "sha256": "df6a60973be28ab4520a3459aaab440057f6568f54d76b89e2bc08b48b73c6fb"
+    },
+    {
+      "path": "packages/ZoneFPV_Armament_P.pak",
+      "sha256": "c4133871d3cd7e48993559a00dc47b45f2f97cf093565efd9d77aca6815adf4a"
+    },
+    {
+      "path": "packages/ZoneFPVThermalStalker2-Windows-NewContent.pak",
+      "sha256": "4a795ec7e7c5c8031cd6618019e8ae1ad0b0b6ca3dabcff84fea7ba48ed8d8c6"
+    },
+    {
+      "path": "packages/ZoneFPVThermalStalker2-Windows-NewContent.ucas",
+      "sha256": "0ed94ab52273d9c80c1a8bf7d56e0b60d5e42d88771339483b1e166754366772"
+    },
+    {
+      "path": "packages/ZoneFPVThermalStalker2-Windows-NewContent.utoc",
+      "sha256": "2e44b1e5fa8e188d787f0c7cf9355cd8aee4fc1a2935c6577f330445c3b9d122"
+    }
+  ]
+}

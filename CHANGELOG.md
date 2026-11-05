@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 RC3 — 2026-11-05 (prerelease)
+
+- Added optional configurable build dynamics and 3-inch / 5-inch / 7-inch ready assemblies, full custom profiles, Actual/Betaflight/Legacy rates and profile transfer.
+- Expanded OSD Studio with a searchable 15-item library, preview/inspector, drag/resize and four layout slots/import/export.
+- Added configurable wind and independent control/video links; revised staged world/render/foliage loading with memory gates.
+- Revised staged PDA/native thermal work on EngineTick. Native release-only Deadline now returns false rather than null to permit the existing bounded restoration retry with unchanged ownership checks.
+- Known issues remain: white distant areas are not confirmed fixed; adaptive memory handling can reduce applied distance; long live soak and thermal after repeated flights are not established fixed. See RELEASE_NOTES.md.
+- RC1, RC2 and 0.2.x remain archived; RC3 is the primary download and is not a stable release.
+
 ## 0.3.0 RC2 — 2026-10-16
 
 ### Added since RC1

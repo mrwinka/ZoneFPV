@@ -33,7 +33,7 @@ function M.sample(s,cfg,flight)
         heading=(r.Yaw+360)%360,home=(math.deg(math.atan(dy,dx))-r.Yaw+540)%360-180,
         seconds=s.flightSeconds or 0,climb=f.v.z*1.5,throttle=(s.throttle or 0)*100,
         signalEnabled=s.radio and s.radio.enabled or false,rssi=s.radio and s.radio.rssi or 100,
-        signalLost=s.radio and s.radio.lost or false,
+        signalLost=s.radio and(s.radio.lost or s.radio.videoLost)or false,
         noiseStyle=s.noiseStyle or (s.experimentOptions and s.experimentOptions.style or 0),
         hpEnabled=s.combat and s.combat.enabled or false,hpPercent=s.combat and s.combat.health or 100,
         detectorEnabled=s.experimentOptions and s.experimentOptions.detector or false,
@@ -48,7 +48,7 @@ function M.new(root,flight,cfg)
     return function(now,s)
         local active=s~=nil
         local health=active and s.combat and s.combat.health or nil
-        local lost=active and s.radio and s.radio.lost or false
+        local lost=active and s.radio and(s.radio.lost or s.radio.videoLost)or false
         local ammoEnabled,ammo=ammunition(s)
         local cameraDown=active and s.cameraDown==true or false
         local b=battery(s)

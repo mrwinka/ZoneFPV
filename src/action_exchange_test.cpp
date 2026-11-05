@@ -34,9 +34,15 @@ int main(){
     const auto destination=fixture/L"action-input.txt";
     const auto blockingReader=CreateFileW(destination.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     assert(blockingReader!=INVALID_HANDLE_VALUE);
-    assert(!writer.publish(fixture,true,{false,false,false,false,false,false,true}));
-    const auto sharingError=GetLastError();assert(sharingError==ERROR_SHARING_VIOLATION||sharingError==ERROR_ACCESS_DENIED);
-    fields=read();assert(fields[1]==5&&fields[10]==1); // Previous snapshot stays intact.
+    assert(writer.publish(fixture,true,{false,false,false,false,false,false,true}));
+    fields=read();assert(fields[1]==5&&fields[10]==1); // Locked primary stays intact.
+    {
+        std::ifstream alternate(fixture/L"action-input-b.txt");
+        std::array<unsigned long long,14> fallback{};
+        for(auto& value:fallback)assert(alternate>>value);
+        std::string extra;assert(!(alternate>>extra));
+        assert(fallback[0]==5&&fallback[1]==6&&fallback[13]==6&&fallback[10]==2&&fallback[3]==1);
+    }
     CloseHandle(blockingReader);
     assert(writer.publish(fixture,true,{}));fields=read();assert(fields[1]==7&&fields[10]==2); // Press is retained.
     const auto sharedReader=CreateFileW(destination.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -44,12 +50,19 @@ int main(){
     const auto sharedPublished=writer.publish(fixture,true,{false,false,false,false,false,true,false});
     const auto sharedError=sharedPublished?ERROR_SUCCESS:GetLastError();
     assert(sharedPublished||sharedError==ERROR_SHARING_VIOLATION||sharedError==ERROR_ACCESS_DENIED);
-    fields=read();assert(fields[1]==(sharedPublished?8u:7u)&&fields[9]==(sharedPublished?2u:1u));
-    std::cout<<"Reader sharing diagnostic: blocking error="<<sharingError<<" delete-shared published="<<sharedPublished<<" error="<<sharedError<<"\n";
+    assert(sharedPublished);fields=read();
+    if(fields[1]!=8){
+        assert(fields[1]==7&&fields[9]==1);
+        std::ifstream alternate(fixture/L"action-input-b.txt");
+        for(auto& value:fields)assert(alternate>>value);
+        assert(fields[0]==5&&fields[13]==8);
+    }
+    assert(fields[1]==8&&fields[9]==2);
+    std::cout<<"Reader sharing diagnostic: primary blocked, alternate frame verified; delete-shared published="<<sharedPublished<<" error="<<sharedError<<"\n";
     CloseHandle(sharedReader);
     assert(writer.publish(fixture,true,{}));
     fields=read();assert(fields[1]==9&&fields[9]==2&&fields[10]==2);
     assert(!fs::exists(fixture/L"action-input.tmp"));
-    assert(fs::remove(fixture/L"action-input.txt")&&fs::remove(fixture));
-    std::cout<<"PASS atomic action packet schema, retained short presses, eight counters, all eight hold bits, focus releases, failed-publication recovery and controlled reader sharing violation "<<sharingError<<"\n";
+    assert(fs::remove(fixture/L"action-input-b.txt")&&fs::remove(fixture/L"action-input.txt")&&fs::remove(fixture));
+    std::cout<<"PASS atomic action packet schema, retained short presses, eight counters, all eight hold bits, focus releases, failed-publication recovery and controlled reader sharing violation "<<"with alternate publication\n";
 }

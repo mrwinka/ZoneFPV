@@ -6,7 +6,7 @@ function M.parse(text)
     local n=text:match('^(%d%d?)%s*$')
     if not n or (#n>1 and n:sub(1,1)=='0')then return end
     n=tonumber(n)
-    return modes.valid(n) and n or nil
+    return modes.valid(n) and modes.normalize(n) or nil
 end
 function M.load(root)
     local f=io.open(root..'vision-settings.txt','r');if not f then return M.default end

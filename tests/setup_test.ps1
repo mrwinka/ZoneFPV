@@ -1,5 +1,6 @@
+﻿param([string]$ReleaseRoot)
 $ErrorActionPreference='Stop'
-$project=Split-Path $PSScriptRoot -Parent
+$project=if($ReleaseRoot){(Resolve-Path -LiteralPath $ReleaseRoot).Path}else{Split-Path $PSScriptRoot -Parent}
 $setup=Join-Path $project 'Setup.ps1'
 $fixture=Join-Path $project ('build\setup-fixture-'+[guid]::NewGuid().ToString('N'))
 $steam=Join-Path $fixture 'Steam'

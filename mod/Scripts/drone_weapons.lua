@@ -45,11 +45,19 @@ local function traceSystem()
     assert(ok and valid(library),'grenade collision query unavailable')
     cache.system=library;return library
 end
-local function traceContext(context,pawn,actor,profile)
-    local ignore={}
-    if valid(pawn)then ignore[#ignore+1]=pawn end
-    if valid(actor)then ignore[#ignore+1]=actor end
-    return {pawn=context,traceIgnore=ignore,traceProfile=profile or false}
+local function traceContext(record,context)
+    -- Keep only the plain out-holder carrier through this projectile's fuse.
+    -- Rebuilding it on every guard would defeat collision's bounded holder
+    -- reuse while UE4SS retains each reflected OutHit table in its registry.
+    -- Context/ignore/profile remain current inputs, never cached hit evidence.
+    local carrier=record.traceContext
+    if not carrier then carrier={traceIgnore={}};record.traceContext=carrier end
+    local ignore=carrier.traceIgnore
+    for i=#ignore,1,-1 do ignore[i]=nil end
+    if valid(record.instigator)then ignore[#ignore+1]=record.instigator end
+    if valid(record.actor)then ignore[#ignore+1]=record.actor end
+    carrier.pawn=context;carrier.traceProfile=record.profile or false
+    return carrier
 end
 local function pawnProfile(pawn)
     local capsule=pawn.CapsuleComponent
@@ -62,7 +70,7 @@ local function sweep(record,startPos,endPos)
     -- segments crossed between Lua updates. Never pass destroyed ignore actors.
     local context=valid(record.actor)and record.actor or record.instigator
     assert(valid(context),'grenade collision context unavailable')
-    return collision.trace(traceSystem(),traceContext(context,record.instigator,record.actor,record.profile),
+    return collision.trace(traceSystem(),traceContext(record,context),
         startPos,endPos,record.radius)
 end
 local function hitPosition(hit,startPos,endPos)
@@ -126,7 +134,7 @@ local function guardMovement(record)
                 -- Keep the last verified position until a full segment is clear.
                 safe=copy(last)
             else safe,normal=hitPosition(hit,last,current)end
-            assert(record.actor:K2_SetActorLocation(safe,false,{},true)==true,'grenade collision correction failed')
+            assert(collision.teleport(record.actor,safe)==true,'grenade collision correction failed')
             local velocity=record.body:GetPhysicsLinearVelocity(FName('None'))
             if not vector(velocity)then velocity={X=0,Y=0,Z=0}end
             if normal then
@@ -195,7 +203,7 @@ local function removeComponent(component,owner)
 end
 local function destroy(record)
     if valid(record.actor)then pcall(function()record.actor:K2_DestroyActor()end)end
-    record.actor=nil;record.body=nil;record.component=nil;record.world=nil;record.instigator=nil;record.lastPosition=nil
+    record.actor=nil;record.body=nil;record.component=nil;record.world=nil;record.instigator=nil;record.lastPosition=nil;record.traceContext=nil
     if record.counted then record.counted=false;ownedCount=ownedCount-1 end
 end
 local function counted(record)
@@ -369,6 +377,18 @@ function M.clear(s)
     -- Released grenades are independent actors in projectiles, not equipment on
     -- this session. Returning the pilot or changing equipment must not disarm them.
 end
+function M.abandon(s)
+    -- Travel can leave IsValid wrappers referring to old or pooled actors.
+    -- Relinquish all pending equipment/fuses without touching those actors;
+    -- their native world owns destruction during teardown.
+    if s and s.weapons then s.weapons.open=false;s.weapons=nil end
+    for _,pool in ipairs(pools)do
+        if pool.state then pool.state.open=false end
+        if pool.session then pool.session.weapons=nil end
+    end
+    projectiles={};pools={};cache={};ownedCount=0
+    assetLoader.cache={}
+end
 function M.shouldDetonate(s,closingSpeed,hit)
     local state=s and s.weapons
     if not state or not weaponSettings.hasKamikaze(state.mode)or state.attempted or state.failure or not finite(closingSpeed)
@@ -414,10 +434,11 @@ function M.drop(s,gameplay,log)
     local time=call(gameplay,'GetTimeSeconds',s.world)
     if not finite(time)then return false,'grenade_unavailable'end
     if state.lastDrop and time-state.lastDrop>=0 and time-state.lastDrop+1e-9<M.dropCooldown then return false,'grenade_cooldown'end
-    state.justDropped=true
     if state.failure then return false,'grenade_unavailable'end
     local record=table.remove(state.ready)
     if not record then return false,'grenades_busy'end
+    state.justDropped=true -- A busy request did no release work; let its preparation phase run.
+    local releaseStarted=os.clock()
     local ok,err=pcall(function()
         assert(valid(record.actor)and valid(record.body)and valid(record.component),'prepared grenade unavailable')
         -- One complete conservative sphere sweep covers the release start,
@@ -427,7 +448,7 @@ function M.drop(s,gameplay,log)
         local target={X=p.X,Y=p.Y,Z=p.Z-35}
         local yes,hit=sweep(record,p,target)
         if yes then target=hitPosition(hit,p,target)end
-        assert(record.actor:K2_SetActorLocation(target,false,{},true)==true,'grenade release location unavailable')
+        assert(collision.teleport(record.actor,target)==true,'grenade release location unavailable')
         record.actor:SetActorEnableCollision(true);record.actor:SetActorHiddenInGame(false)
         assert(record.body:GetCollisionEnabled()==3 and record.body:K2_IsPhysicsCollisionEnabled()==true,
             'grenade physical collision unavailable')
@@ -449,6 +470,8 @@ function M.drop(s,gameplay,log)
     if state.remaining~=math.huge then state.remaining=state.remaining-1 end
     state.lastDrop=time
     emit(log,record.sid..' armed; fuse 3 s; remaining '..tostring(state.remaining))
+    emit(log,string.format('grenade release call_ms=%.3f; prepared mesh=%s; rendered visibility unverified',
+        math.max(0,(os.clock()-releaseStarted)*1000),catalogue[state.grenade+1].mesh))
     return true
 end
 function M.detonate(s,p,gameplay,log)
@@ -460,10 +483,16 @@ function M.detonate(s,p,gameplay,log)
     state.attempted=true -- native effects may have committed before a Lua error
     local record=state.record
     if not record or not valid(state.component)or not valid(record.actor)then emit(log,'kamikaze unavailable: '..tostring(state.failure));return false,'kamikaze_unavailable'end
+    local moveStarted=os.clock();local explodeStarted
     local ok,err=pcall(function()
-        record.actor:K2_SetActorLocation({X=p.X,Y=p.Y,Z=p.Z},false,{},true)
+        collision.teleport(record.actor,{X=p.X,Y=p.Y,Z=p.Z})
+        explodeStarted=os.clock()
         state.component:ExplodeAtCustomLocation({X=p.X,Y=p.Y,Z=p.Z},s.pawn)
     end)
+    local returnedAt=os.clock()
+    emit(log,string.format('kamikaze call timing: move_ms=%.3f explode_call_ms=%s; rendered FX timing unverified',
+        math.max(0,((explodeStarted or returnedAt)-moveStarted)*1000),
+        explodeStarted and string.format('%.3f',math.max(0,(returnedAt-explodeStarted)*1000))or'unavailable'))
     -- Hand ownership to the global cleanup queue even on an uncertain native
     -- failure. Exiting FPV must not tear down an explosion's owning actor/audio.
     local time=call(gameplay,'GetTimeSeconds',s.world)
@@ -493,7 +522,7 @@ function M.update(now,gameplay,log,...)
                     local ok=pcall(function()
                         record.body:SetSimulatePhysics(false)
                         if valid(record.component)then record.component:K2_DestroyComponent(record.actor)end
-                        record.component=nil;record.actor:SetLifeSpan(0)
+                        record.component=nil;record.actor:SetLifeSpan(0);record.traceContext=nil
                         state.recycled[#state.recycled+1]=record
                     end)
                     if not ok then destroy(record)end

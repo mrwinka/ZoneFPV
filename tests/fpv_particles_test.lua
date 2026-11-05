@@ -12,8 +12,14 @@ local function object(t)
     return t
 end
 local assets={}
+local templateClass=object({IsAnyClass=function()return true end})
+templateClass.GetFullName=function()return 'Object /Script/Niagara:NiagaraSystem'end
 local function assetAt(path)
-    if not assets[path] then assets[path]=object({path=path}) end
+    if not assets[path] then
+        assets[path]=object({path=path})
+        assets[path].GetFullName=function(self)return 'NiagaraSystem '..self.path end
+        assets[path].GetClass=function()return templateClass end
+    end
     return assets[path]
 end
 FName=function(text) return {type=function()return 'FName' end,ToString=function()return text end} end
@@ -359,11 +365,70 @@ assert(#clones==beforeClones and next(s.fpvParticles.entries)==nil)
 M.restore(s)
 local rainPath=asset.path;assets[rainPath]=nil
 s,source=setup();M.update(s,32,'mock/',log)
-assert(#clones==beforeClones and next(s.fpvParticles.entries)==nil)
-assets[rainPath]=asset;s.playerVisibility.nextScan=2;M.update(s,33,'mock/',log)
-assert(#clones==beforeClones+1 and clones[#clones].active,'late static asset availability recovers on bounded discovery')
+assert(#clones==beforeClones+1 and clones[#clones].active,
+    'fresh exact pawn-owned template metadata does not depend on global lookup registration lag')
 M.restore(s)
-print('PASS exact loaded template identity and late asset lookup recovery')
+local fullName=asset.GetFullName;asset.GetFullName=function()error('older template wrapper')end
+s,source=setup();beforeClones=#clones;M.update(s,33,'mock/',log)
+assert(#clones==beforeClones and next(s.fpvParticles.entries)==nil)
+assets[rainPath]=asset;s.playerVisibility.nextScan=2;M.update(s,34,'mock/',log)
+assert(#clones==beforeClones+1 and clones[#clones].active,'legacy metadata fallback recovers on one bounded follow-up')
+M.restore(s);asset.GetFullName=fullName
+asset.GetFullName=function(self)return 'Object '..self.path:gsub('%.',':')end
+s,source=setup();beforeClones=#clones;local genericFinds=finds;M.update(s,34.1,'mock/',log)
+assert(#clones==beforeClones+1 and clones[#clones].active,
+    'observed generic Object+colon template wrapper uses exact path plus actual native-class proof')
+print('OBSERVED generic pawn template fixed searches='..(finds-genericFinds-1))
+assert(finds-genericFinds==1,'exact observed Object+colon asset with proven native NiagaraSystem class needs no five fixed template searches')
+M.restore(s);asset.GetFullName=fullName
+do
+    local getClass,classFull=asset.GetClass,templateClass.GetFullName
+    for _,kind in ipairs({'unknownLabel','foreignClass','notClass','unavailableClass'})do
+        local foreign=object({IsAnyClass=function()return kind~='notClass'end})
+        foreign.GetFullName=function()return 'Object /Script/Foreign:NiagaraSystem'end
+        asset.GetFullName=function(self)return(kind=='unknownLabel'and'Unrecognized'or'Object')..' '..self.path:gsub('%.',':')end
+        asset.GetClass=kind=='unavailableClass'and function()error('class metadata unavailable')end
+            or kind=='unknownLabel'and getClass or function()return foreign end
+        s,source=setup();local probe=finds;local previous=#clones;M.update(s,34.15,'mock/',log)
+        assert(#clones==previous+1 and clones[#clones].active and finds-probe==6,
+            'unknown label/class metadata retains five exact identity lookups: '..kind)
+        M.restore(s)
+    end
+    asset.GetClass=getClass
+    for _,changed in ipairs({'owner','asset'})do
+        s,source=setup();local previous=#clones
+        asset.GetFullName=function(self)return 'Object '..self.path:gsub('%.',':')end
+        templateClass.GetFullName=function()
+            source[changed]=object();return 'Object /Script/Niagara:NiagaraSystem'
+        end
+        M.update(s,34.16,'mock/',log)
+        assert(#clones==previous and next(s.fpvParticles.entries)==nil,
+            'class metadata cannot lend a reowned/reused source its former backlinks: '..changed)
+        M.restore(s)
+    end
+    templateClass.GetFullName=function()return 'Class /Script/Niagara.NiagaraSystem'end
+    asset.GetFullName=function(self)return 'Object '..self.path end
+    s,source=setup();local probe=finds;M.update(s,34.17,'mock/',log)
+    assert(finds-probe==1 and clones[#clones].active,'dot-form native class/path proof also avoids fixed searches')
+    M.restore(s);asset.GetFullName=fullName;templateClass.GetFullName=classFull
+end
+s,source=setup();source.asset=object({path='/Game/Unlisted/NS_Weather.NS_Weather'})
+source.asset.GetFullName=function(self)return 'Object '..self.path end
+beforeClones=#clones;M.update(s,34.2,'mock/',log)
+assert(#clones==beforeClones and next(s.fpvParticles.entries)==nil,
+    'generic unlisted metadata cannot grant template authority through its label or path')
+M.restore(s)
+s,source=setup();source.asset=object({path='/Game/Unlisted/NS_Weather.NS_Weather'})
+source.asset.GetFullName=function(self)return 'NiagaraSystem '..self.path end
+beforeClones=#clones;local unsupportedFinds=finds;M.update(s,34.3,'mock/',log)
+assert(#clones==beforeClones and next(s.fpvParticles.entries)==nil and finds-unsupportedFinds<=1,
+    'known Niagara metadata outside the whitelist is rejected without five fixed template lookups')
+M.restore(s)
+print('PASS exact native template class/path metadata bypasses searches; unknown metadata keeps exact fallback; changed source backlinks revoke creation')
+local entryFinds=finds
+for i=1,3 do s,source=setup();M.update(s,35+i,'mock/',log);M.restore(s)end
+assert(finds-entryFinds==3,'three flights need one Niagara library lookup each and no global weather template lookup')
+print('PASS fresh exact template metadata avoids global missing-path searches across three entries; legacy fallback keeps bounded lookup recovery')
 
 -- Absent weather paths scan the global UObject collection. A normal two-second
 -- equipment scan must not repeat those missing-template lookups during flight.

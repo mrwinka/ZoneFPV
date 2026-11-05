@@ -33,6 +33,10 @@ bool aggressionProfile() {
     const auto game=GetModuleHandleW(nullptr);
     // The damage receiver has already been detoured by initialize(). Keep
     // image identity and this feature's exact guards independent of its hook.
+    if(nativeGameBuild(game)==NativeGameBuild::Updated){
+        const auto image=reinterpret_cast<const unsigned char*>(game);
+        return gameplayUpdated::aggression(image)&&gameplayUpdated::combat(image,false);
+    }
     if (!verifiedImageIdentity(game)) return false;
     const auto image=reinterpret_cast<const unsigned char*>(game);
     constexpr unsigned char focus[]={0x56,0x57,0x48,0x83,0xec,0x48,0x48,0x8b,0x05,0x61,0xd0,0x32,0x03,0x48,0x31,0xe0,0x48,0x89,0x44,0x24,0x40,0x48,0x8b,0x81,0x50,0x06,0x00,0x00,0x48,0x8b,0x88,0x60,0x06,0x00,0x00};
@@ -48,16 +52,19 @@ bool aggressionProfile() {
         bytesMatch(image,0x3256422,attackerCoreGuid,sizeof(attackerCoreGuid));
 }
 bool aggressionCallFocus(std::uintptr_t actor,std::uintptr_t& focus) {
-    const auto fn=reinterpret_cast<AggressionFocus>(reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr))+0x6b6ea52);
+    const auto game=GetModuleHandleW(nullptr);const auto updated=nativeGameBuild(game)==NativeGameBuild::Updated;
+    const auto fn=reinterpret_cast<AggressionFocus>(reinterpret_cast<std::uintptr_t>(game)+(updated?gameplayUpdated::focus:0x6b6ea52));
     __try {focus=fn(reinterpret_cast<void*>(actor));}
     __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
     if (!focus) return true;
     ObjectIdentity identity;
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-    return objectIdentity(focus,identity) && identity.vtable>=base && identity.vtable<base+gameImageSize;
+    return objectIdentity(focus,identity) && identity.vtable>=base && identity.vtable<base+(updated?0xb954000:gameImageSize);
 }
 bool aggressionCallReset(std::uintptr_t ai) {
-    const auto fn=reinterpret_cast<AggressionReset>(reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr))+0x32cb53c);
+    const auto game=GetModuleHandleW(nullptr);
+    const auto fn=reinterpret_cast<AggressionReset>(reinterpret_cast<std::uintptr_t>(game)+
+        (nativeGameBuild(game)==NativeGameBuild::Updated?gameplayUpdated::reset:0x32cb53c));
     __try {fn(reinterpret_cast<void*>(ai));}
     __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
     return true;
@@ -118,6 +125,7 @@ void aggressionProcess(const CoreInfo& player,std::uintptr_t pawn,AggressionRow&
 }
 int aggressionRequest(bool clear) {
     InitOnceExecuteOnce(&initialized,initialize,nullptr,nullptr);
+    InitOnceExecuteOnce(&metadataInitialized,initializeMetadata,nullptr,nullptr);
     const bool ready=state.ready && aggressionProfile();
     const auto request=root+L"native-aggression-control.txt";
     FILE* input=nullptr;unsigned long long tokenValue=0,pawn=0;unsigned mode=0,playerGuid=0xffffffffu,count=0;

@@ -19,6 +19,37 @@ void __fastcall sourceRemoveFixture(void* processor,std::int32_t* sid,std::uint3
     std::memcpy(reinterpret_cast<void*>(address+0xb8),&count,4);*sid=0;
     if (sourceInvalidate) {std::uint64_t changed=123;std::memcpy(reinterpret_cast<void*>(sourceFixturePawn+0x18),&changed,8);}
 }
+void sourceUpdatedProfileFixtureTests() {
+    constexpr auto size=0xb954000u;
+    auto* image=static_cast<unsigned char*>(VirtualAlloc(nullptr,size,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE));assert(image);
+    auto* dos=reinterpret_cast<IMAGE_DOS_HEADER*>(image);dos->e_magic=IMAGE_DOS_SIGNATURE;dos->e_lfanew=0x100;
+    auto* nt=reinterpret_cast<IMAGE_NT_HEADERS64*>(image+0x100);
+    nt->Signature=IMAGE_NT_SIGNATURE;nt->FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;
+    nt->FileHeader.TimeDateStamp=0x2b1aeebf;nt->OptionalHeader.Magic=IMAGE_NT_OPTIONAL_HDR64_MAGIC;nt->OptionalHeader.SizeOfImage=size;
+    for (const auto& p:concussionSourceUpdated::proofs)std::memcpy(image+p.rva,p.bytes,p.size);
+    const auto window=[&](std::uintptr_t rva,const auto& bytes){std::memcpy(image+rva,bytes,sizeof(bytes));};
+    window(0x241db49,updatedConcussion_worldBinding);window(0x36f378,updatedConcussion_worldCollectionArray);
+    window(updatedConcussionSetterRva,updatedConcussion_setterPrologue);window(0x241db9b,updatedConcussion_collectionBinding);
+    window(0x575e7fe,updatedConcussion_kismetSetterABI);window(0x241dbf8,updatedConcussion_collectionNameArray);
+    assert(sourceProfile(image) && concussionUpdatedProfileBytes(image));
+    // The previous release source profile's Legacy address/bytes would reject
+    // this exact current shape: no mutable engine call is attempted as fallback.
+    assert(!bytesMatch(image,0x292b6c,source_remove,sizeof(source_remove)));
+    for (const auto& p:concussionSourceUpdated::proofs) {
+        image[p.rva]^=1;assert(!sourceProfile(image));image[p.rva]^=1;
+    }
+    for (const auto rva:{std::uintptr_t{0x241db49},std::uintptr_t{0x36f378}}) {
+        image[rva]^=1;assert(!sourceProfile(image));image[rva]^=1;
+    }
+    assert(MH_Initialize()==MH_OK);void* original=nullptr;void* target=image+updatedConcussionSetterRva;
+    assert(MH_CreateHook(target,reinterpret_cast<void*>(&concussionOriginalFixture),&original)==MH_OK && original);
+    assert(MH_EnableHook(target)==MH_OK && !concussionUpdatedProfileBytes(image) && sourceProfile(image));
+    assert(MH_DisableHook(target)==MH_OK && MH_RemoveHook(target)==MH_OK && MH_Uninitialize()==MH_OK);
+    assert(sourceProfile(image) && concussionUpdatedProfileBytes(image));
+    nt->FileHeader.TimeDateStamp^=1;assert(!sourceProfile(image));
+    assert(VirtualFree(image,0,MEM_RELEASE));
+    std::cout << "PASS Updated concussion source profile: exact14 source ABI/descriptor/SID/normal-callback proofs plus immutable GUObject globals, corrupt/foreign profile rejection, owned MPC MinHook ordering\n";
+}
 void sourceHookOrderFixtureTests() {
     assert(MH_Initialize()==MH_OK);
     auto* image=static_cast<unsigned char*>(VirtualAlloc(nullptr,gameImageSize,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE));
@@ -52,6 +83,7 @@ void sourceHookOrderFixtureTests() {
     std::cout << "PASS v46 source profile: real MPC MinHook first, original v45 profile rejects own detour, immutable source/capture profile accepts; source ABI/pawn-core/GUObject corruption still rejects\n";
 }
 void concussionSourceFixtureTests() {
+    sourceUpdatedProfileFixtureTests();
     sourceHookOrderFixtureTests();
     alignas(8) std::array<unsigned char,0x680> pawn{},core{};
     alignas(8) std::array<unsigned char,0x80> world{};

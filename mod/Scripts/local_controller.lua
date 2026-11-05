@@ -42,6 +42,11 @@ function M.new(discover,opts)
     assert(type(discover)=='function','local controller discovery required')
     opts=opts or {}
     local self={nextDiscovery=0,discoveries=0,cacheHits=0,rebindings=0}
+    function self:invalidate()
+        -- A restart notification must never inspect a previously cached owner.
+        self.controller,self.player,self.world=nil,nil,nil
+        self.unavailableSince=nil;self.nextDiscovery=0
+    end
     function self:get(now)
         now=now or os.clock()
         if self.player then

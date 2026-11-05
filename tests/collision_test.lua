@@ -80,12 +80,15 @@ test('packed blocking bit cannot make swept impacts appear initially overlapping
     local unknown=hit(0);unknown.Time=nil;unknown.bStartPenetrating=true
     assert(collision.isPenetrating(unknown),'unknown penetration remains conservative')
 end)
-test('native hit output tables remain separate across queries and steps',function()
+test('native hit outputs are separate within each query set and public hits remain stable across steps',function()
     local s,sys,calls,reads,outputs=fixture({channel_simple=hit(0.1),profile_complex=hit(0.8)})
     local yes,h=collision.trace(sys,s,start,finish,12);assert(yes and h.Time==0.1)
     local _,nextHit=collision.trace(sys,s,start,finish,12)
     assert(h~=nextHit and h.Time==0.1 and #calls==8 and reads()==1)
-    for i=1,#outputs do for j=i+1,#outputs do assert(outputs[i]~=outputs[j]) end end
+    for first=1,5,4 do
+        for i=first,first+3 do for j=i+1,first+3 do assert(outputs[i]~=outputs[j]) end end
+    end
+    for i=1,4 do assert(outputs[i]==outputs[i+4],'a new step reuses only empty out carriers, not its returned best hit')end
 end)
 test('nonfinite Time falls back to geometry without rejecting a nearer wall',function()
     for _,time in ipairs({0/0,math.huge,-math.huge}) do

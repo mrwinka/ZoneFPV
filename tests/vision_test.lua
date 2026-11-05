@@ -1,10 +1,23 @@
 local vision=dofile('mod/Scripts/vision.lua')
+-- Existing cases exercise complete material transactions and fixed-time mode
+-- changes. Drive those with a generous deterministic scheduler; the dense
+-- work/cancellation cases below restore and verify the shipping frame cap.
+local defaultWorkSteps={steps=vision.WORK_STEPS,arrays=vision.ARRAY_QUERIES}
+vision.WORK_STEPS=4096
+vision.ARRAY_QUERIES=4096
 local settings=dofile('mod/Scripts/vision_settings.lua')
-local nextId=0
+local nextId,nativeTouches=0,0
+vision.fixtureNativeCost=0;vision.fixtureNativeTime=0
 local function object(fields)
     nextId=nextId+1;local o=fields or {};o.id=nextId;o.alive=true
-    function o:IsValid()return self.alive end
-    function o:GetAddress()return self.id end
+    function o:IsValid()
+        if vision.fixtureNativeState and coroutine.running()~=vision.fixtureNativeState then
+            vision.fixtureNativeErrors=(vision.fixtureNativeErrors or 0)+1
+            error('[process_lua_function] lua state has no instance inside lua_instances unordered map')
+        end
+        nativeTouches=nativeTouches+1;vision.fixtureNativeTime=vision.fixtureNativeTime+vision.fixtureNativeCost;return self.alive
+    end
+    function o:GetAddress()nativeTouches=nativeTouches+1;vision.fixtureNativeTime=vision.fixtureNativeTime+vision.fixtureNativeCost;return self.id end
     o.fname='VisionFixture_'..o.id
     function o:GetFName()return self.fname end
     function o:GetClass()return self.class or self end
@@ -35,7 +48,9 @@ local null=object();null.alive=false;null.id=0
 local world=object();local logs={};local loaded={};local materials={};local lutClients={}
 local rendering=object();local materialLibrary=object()
 function materialLibrary:CreateDynamicMaterialInstance(ctx,parent,name,flags)
-    assert(ctx==world and (parent==loaded[vision.assets.silhouette.path] or parent==loaded[vision.assets.emissive_fallback.path] or parent==loaded[vision.assets.uniform_emissive.path]) and flags==0)
+    assert(ctx==world and (parent==loaded[vision.assets.surface_compensated.path]
+        or parent==loaded[vision.assets.surface_lit.path] or parent==loaded[vision.assets.silhouette.path]
+        or parent==loaded[vision.assets.emissive_fallback.path] or parent==loaded[vision.assets.uniform_emissive.path]) and flags==0)
     local mid=object({parameters={}})
     function mid:SetVectorParameterValue(key,value)self.parameters[key]=value end
     function mid:SetScalarParameterValue(key,value)self.parameters[key]=value end
@@ -47,7 +62,11 @@ function materialLibrary:CreateDynamicMaterialInstance(ctx,parent,name,flags)
 end
 loaded['/Script/Engine.Default__KismetRenderingLibrary']=rendering
 loaded['/Script/Engine.Default__KismetMaterialLibrary']=materialLibrary
-loaded[vision.assets.silhouette.path]=object()
+loaded[vision.assets.silhouette.path]=object({bUsedWithSkeletalMesh=true})
+-- Ownership/lifecycle cases explicitly exercise the legacy-parent fallback;
+-- Focused tests register the compensated or glTF lit parent separately. Both
+-- stay unavailable here so ownership/lifecycle cases still prove fallback.
+loaded[vision.assets.uniform_emissive.path]=object({bUsedWithSkeletalMesh=true})
 loaded[vision.assets.emissive_fallback.path]=object()
 loaded[vision.assets.silhouette.white_texture]=object()
 loaded['/Script/Engine.MeshComponent']=object()
@@ -86,6 +105,20 @@ local function session(originalLUT)
     local original={}
     for i,key in ipairs(vectorKeys)do pp[key]=vec(i+.2);pp['bOverride_'..key]=i%2==0;original[key]=clone(pp[key]);original['bOverride_'..key]=pp['bOverride_'..key]end
     for i,key in ipairs(scalarKeys)do pp[key]=i+.7;pp['bOverride_'..key]=i%2==0;original[key]=pp[key];original['bOverride_'..key]=pp['bOverride_'..key]end
+    pp.AutoExposureMethod=0;pp.bOverride_AutoExposureMethod=false
+    pp.AutoExposureApplyPhysicalCameraExposure=true;pp.bOverride_AutoExposureApplyPhysicalCameraExposure=true
+    pp.AutoExposureBiasCurve=nil;pp.bOverride_AutoExposureBiasCurve=false
+    for _,key in ipairs({'AutoExposureMethod','AutoExposureApplyPhysicalCameraExposure','AutoExposureBiasCurve'})do
+        original[key]=pp[key];original['bOverride_'..key]=pp['bOverride_'..key]
+    end
+    for key,value in pairs({LocalExposureMethod=1,LocalExposureHighlightContrastScale=.6,
+        LocalExposureShadowContrastScale=.7,LocalExposureDetailStrength=1.3,
+        LocalExposureBlurredLuminanceBlend=.6,LocalExposureMiddleGreyBias=1})do
+        pp[key]=value;pp['bOverride_'..key]=true;original[key]=value;original['bOverride_'..key]=true
+    end
+    for _,key in ipairs({'LocalExposureHighlightContrastCurve','LocalExposureShadowContrastCurve'})do
+        pp['bOverride_'..key]=false;original['bOverride_'..key]=false
+    end
     pp.bOverride_ColorGradingLUT=false
     local component=object({PostProcessSettings=pp,PostProcessBlendWeight=.37})
     local other=object({PostProcessSettings={AutoExposureBias=.75},PostProcessBlendWeight=.9})
@@ -122,6 +155,14 @@ local function verifyOriginal(pp,original)
         assert(pp['bOverride_'..key]==original['bOverride_'..key])
     end
     for _,key in ipairs(scalarKeys)do assert(pp[key]==original[key] and pp['bOverride_'..key]==original['bOverride_'..key])end
+    for _,key in ipairs({'AutoExposureMethod','AutoExposureApplyPhysicalCameraExposure','AutoExposureBiasCurve'})do
+        assert(pp[key]==original[key]and pp['bOverride_'..key]==original['bOverride_'..key],key..' must restore')
+    end
+    for _,key in ipairs({'LocalExposureMethod','LocalExposureHighlightContrastScale','LocalExposureShadowContrastScale',
+        'LocalExposureDetailStrength','LocalExposureBlurredLuminanceBlend','LocalExposureMiddleGreyBias',
+        'LocalExposureHighlightContrastCurve','LocalExposureShadowContrastCurve'})do
+        assert(pp[key]==original[key]and pp['bOverride_'..key]==original['bOverride_'..key],key..' must restore')
+    end
 end
 local function log(text)logs[#logs+1]=text end
 local function finiteSensorRadiance(value)
@@ -132,12 +173,41 @@ local function finiteSensorRadiance(value)
         'sensor emission must leave finite FP16 exposure headroom')
 end
 
+function vision.fixtureSensorColour(material,r,g,b)
+    local colour=material.parameters.BaseColorFactor
+    assert(colour and colour.R==r and colour.G==g and colour.B==b,
+        'opaque Unlit sensor must use the actual expected HDR RGB values')
+    return true
+end
+function vision.fixtureSensorHot(material,fusion)
+    local level=vision.TARGET_LEVELS.clothing
+    vision.fixtureSensorColour(material,level,fusion and level/16 or level,
+        fusion and level/4096 or level)
+    assert(material.parameters.BaseColorTexture==loaded[vision.assets.silhouette.white_texture],
+        'Unlit sensor must replace outfit-dependent UV sampling with verified opaque white')
+    return true
+end
+function vision.fixtureSensorDark(material)return vision.fixtureSensorColour(material,0,0,0)end
+
 local function run(s,frames,start)
     for frame=1,frames or 5 do vision.update(s,(start or 0)+frame/60)end
 end
 local function ready(s,mode)
     assert(vision.apply(s,mode,log));run(s,5)
     assert(s.vision and s.vision.activeMode==mode,'requested camera mode must commit')
+end
+-- Reuse this native surface in the all-accessor deadline regression without
+-- rerunning unrelated camera/material cases or maintaining a second mock.
+if rawget(_G,'ZONEFPV_VISION_FIXTURE_ONLY')then
+    return {vision=vision,steps=defaultWorkSteps,session=session,addActor=addActor,log=log,
+        object=object,loaded=loaded,materials=materials,materialLibrary=materialLibrary,world=world,ready=ready,run=run,
+        wrapNatives=function(wrap)
+            null=wrap(null);world=wrap(world);rendering=wrap(rendering);materialLibrary=wrap(materialLibrary)
+            for path,value in pairs(loaded)do loaded[path]=wrap(value)end
+            local makeObject,makeArray=object,array
+            object=function(fields)return wrap(makeObject(fields))end
+            array=function(values)return wrap(makeArray(values))end
+        end}
 end
 local s,pp,original,camera,other=session()
 assert(vision.apply(s,6,log))
@@ -152,10 +222,10 @@ assert(pendingPinned,'pending texture needs a real engine reference without repl
 run(s,3)
 assert(pp.ColorGradingIntensity==1 and pp.ColorGradingLUT==activeLUT.rt and s.vision.activeMode==6)
 local firstLUT=activeLUT.rt;local firstMaterial=s.vision.material
-assert(s.vision.materialSpec==vision.assets.emissive_fallback and vision.TARGET_EMISSION>1000)
-assert(firstMaterial.parameters.CoilsHeatValue==1 and firstMaterial.parameters.Korshunov_EmissiveMult==vision.TARGET_EMISSION)
-finiteSensorRadiance(firstMaterial.parameters.Korshunov_EmissiveMult)
-assert(firstMaterial.parameters.BaseColorTexture==nil,'primary emitter must avoid the sampled glTF base-color path')
+assert(s.vision.materialSpec==vision.assets.silhouette and vision.assets.silhouette.opaque
+    and vision.assets.silhouette.unlit and vision.TARGET_EMISSION==4096)
+assert(vision.fixtureSensorHot(firstMaterial))
+for _,axis in ipairs({'R','G','B'})do finiteSensorRadiance(firstMaterial.parameters.BaseColorFactor[axis])end
 assert(vision.apply(s,4,log));vision.update(s,1)
 assert(pp.ColorGradingLUT==firstLUT and s.vision.activeMode==6,'previous complete palette stays visible while the next builds')
 run(s,3,1);assert(s.vision.activeMode==4 and pp.ColorGradingLUT~=firstLUT)
@@ -168,16 +238,24 @@ assert(not s.vision and activeLUT.destroyed==1 and camera.PostProcessBlendWeight
 assert(pp.ColorGradingLUT==nil and #pp.WeightedBlendables.Array==1);verifyOriginal(pp,original)
 print('PASS atomic palette activation, previous image retained, real pending roots and per-flight bounded mode cache')
 
-local emitterParent=loaded[vision.assets.emissive_fallback.path]
-emitterParent.alive=false;loaded[vision.assets.emissive_fallback.path]=nil
+local unlitParent=loaded[vision.assets.silhouette.path]
+unlitParent.alive=false;loaded[vision.assets.silhouette.path]=nil
+loaded[vision.assets.uniform_emissive.path]=object({bUsedWithSkeletalMesh=true})
 s,pp,original,camera=session();ready(s,6)
-assert(s.vision.materialSpec==vision.assets.silhouette)
-assert(s.vision.material.parameters.BaseColorFactor.R==vision.TARGET_EMISSION
- and s.vision.material.parameters.BaseColorTexture==loaded[vision.assets.silhouette.white_texture])
-for _,axis in ipairs({'R','G','B'})do finiteSensorRadiance(s.vision.material.parameters.BaseColorFactor[axis])end
+assert(s.vision.materialSpec==vision.assets.uniform_emissive)
+assert(s.vision.material.parameters.LuminanceFilter.R==1
+ and s.vision.material.parameters.LuminanceAmount==vision.TARGET_LEVELS.clothing
+ and s.vision.material.parameters.LuminanceFilterMap==loaded[vision.assets.uniform_emissive.white_texture])
 vision.restore(s);assert(#pp.WeightedBlendables.Array==1)
-emitterParent.alive=true;loaded[vision.assets.emissive_fallback.path]=emitterParent
-print('PASS unavailable texture-free emitter falls back to verified glTF colour/white-texture parameters')
+loaded[vision.assets.uniform_emissive.path].alive=false;loaded[vision.assets.uniform_emissive.path]=nil
+s,pp,original,camera=session();ready(s,6)
+assert(s.vision.materialSpec==vision.assets.emissive_fallback)
+assert(s.vision.material.parameters.CoilsHeatValue==1
+ and s.vision.material.parameters.Korshunov_EmissiveMult==vision.TARGET_LEVELS.clothing)
+finiteSensorRadiance(s.vision.material.parameters.Korshunov_EmissiveMult)
+vision.restore(s);assert(#pp.WeightedBlendables.Array==1)
+unlitParent.alive=true;loaded[vision.assets.silhouette.path]=unlitParent
+print('PASS missing primary Unlit asset uses verified Datasmith fallback, then coils only if both prior parents are missing')
 
 s,pp,original,camera=session(object())
 local eligible={}
@@ -223,7 +301,9 @@ function mutantEntry.actor:K2_GetComponentsByClass()return {mutant}end
 ready(s,6);run(s,8)
 assert(head.writes==0,'hidden LOD parts must retain their original materials')
 head.bVisible=true;head.bHiddenInGame=false;run(s,70,1)
-for _,mesh in ipairs({body,head,armour,mutant})do for _,v in pairs(mesh.slots)do assert(v==s.vision.material)end end
+for _,mesh in ipairs({body,head,armour,mutant})do
+ for _,v in pairs(mesh.slots)do assert(v==(mesh==mutant and s.vision.surfaceMaterials.skin or s.vision.material))end
+end
 assert(#s.vision.meshOrder==4 and s.vision.actorCount==2 and body.bAffectDynamicIndirectLighting==false)
 local materialCount,clientCount=#materials,#lutClients
 for _=1,100 do assert(vision.apply(s,6,log))end
@@ -241,6 +321,9 @@ local jacket,jacketOriginal,jacketEntry=addActor(s,{slots=3,type=3})
 local belt,beltOriginal,beltEntry=addActor(s,{slots=1,type=3})
 local forbidden,_,forbiddenEntry=addActor(s,{slots=1,actor=s.pawn})
 local root=object();treeEntry.actor.RootComponent=root
+treeBody.parent=root;jacket.parent=treeBody;belt.parent=jacket
+function root:GetOwner()return treeEntry.actor end
+function root:GetWorld()return world end
 -- These generated components are attached to the NPC tree but owned by
 -- actors omitted from GetAttachedActors and the NPC's owned mesh list.
 function treeEntry.actor:K2_GetComponentsByClass()return {treeBody}end
@@ -418,7 +501,7 @@ function owned:SetMaterial(slot,material)
  ownedSet(self,slot,material)
 end
 function owned:CreateDynamicMaterialInstance(slot,parent,name)
- assert(parent==loaded[vision.assets.emissive_fallback.path],'native fallback must use the cooked emitter, not another MID')
+ assert(parent==loaded[vision.assets.silhouette.path],'native fallback must use the cooked Unlit parent, not another MID')
  created=created+1
  local mid=materialLibrary:CreateDynamicMaterialInstance(world,parent,name,0)
  self.slots[slot]=mid;return mid
@@ -426,20 +509,19 @@ end
 ready(s,6)
 assert(#s.vision.meshOrder==1 and created==4 and s.vision.stats.localMIDs==4)
 for _,material in pairs(owned.slots)do
- assert(material.parameters.CoilsHeatValue==1 and material.parameters.Korshunov_EmissiveMult==vision.TARGET_EMISSION)
- finiteSensorRadiance(material.parameters.Korshunov_EmissiveMult)
- assert(material.parameters.BaseColorTexture==nil)
+ assert(vision.fixtureSensorHot(material))
+ for _,axis in ipairs({'R','G','B'})do finiteSensorRadiance(material.parameters.BaseColorFactor[axis])end
 end
 run(s,120,1);assert(created==4,'verified local MIDs must be retained without allocating during maintenance')
 ready(s,9)
-for _,material in pairs(owned.slots)do assert(material.parameters.CoilsHeatValue==1 and material.parameters.Korshunov_EmissiveMult==vision.TARGET_EMISSION,'local MIDs must retain verified emission in Fusion')end
+for _,material in pairs(owned.slots)do assert(vision.fixtureSensorHot(material,true),'local MIDs must retain the verified Fusion RGB')end
 local cachedVision=s.vision
 local ownedMIDs={};for _,material in pairs(owned.slots)do ownedMIDs[#ownedMIDs+1]=material end
 for cycle=1,10 do
  ready(s,2)
  for slot,v in pairs(ownedOriginal)do assert(owned.slots[slot]==v)end
  ready(s,6)
- for _,material in pairs(owned.slots)do assert(material.parameters.CoilsHeatValue==1 and material.parameters.Korshunov_EmissiveMult==vision.TARGET_EMISSION)end
+ for _,material in pairs(owned.slots)do assert(vision.fixtureSensorHot(material))end
  assert(created==4 and s.vision.targetMIDCount==4,'passive/thermal switches must reuse verified local MIDs')
 end
 vision.restore(s)
@@ -468,7 +550,7 @@ function badFallback:SetMaterial(slot,material)
 end
 function badFallback:CreateDynamicMaterialInstance(slot,parent,name)
  badAttempts=badAttempts+1;badMID=materialLibrary:CreateDynamicMaterialInstance(world,parent,name,0)
- function badMID:K2_GetScalarParameterValue()return 0 end
+ function badMID:K2_GetVectorParameterValue()return {R=0,G=0,B=0,A=1}end
  self.slots[slot]=badMID;return badMID
 end
 ready(s,6)
@@ -522,15 +604,15 @@ s,pp,original,camera=session()
 local createMID=materialLibrary.CreateDynamicMaterialInstance
 function materialLibrary:CreateDynamicMaterialInstance(...)
  local mid=createMID(self,...)
- function mid:K2_GetScalarParameterValue()return 0 end
+ function mid:K2_GetVectorParameterValue()return {R=0,G=0,B=0,A=1}end
  return mid
 end
 assert(vision.apply(s,6,log));run(s,5)
-assert(s.vision.lutFailed and not s.vision.activeMode)
+assert(not s.vision,'failed material activation must restore the entire sensor transaction')
 verifyOriginal(pp,original);vision.restore(s)
 materialLibrary.CreateDynamicMaterialInstance=createMID
 assert(#pp.WeightedBlendables.Array==1)
-print('PASS unsupported emitter scalar parameter cannot silently activate thermal rendering')
+print('PASS unsupported primary Unlit HDR RGB parameter cannot silently activate thermal rendering')
 
 local lamps={}
 loaded['/Script/Engine.SpotLight']=object()
@@ -586,7 +668,7 @@ io.open=function(path,openMode)
  close=function()if mode=='closeFail'then return nil end;return true end}
 end
 assert(settings.load('mock/')==0)
-for value=0,15 do assert(settings.save('mock/',tostring(value)));assert(settings.load('mock/')==value)end
+for value=0,15 do assert(settings.save('mock/',tostring(value)));assert(settings.load('mock/')==((value==2 or value==10 or value==12)and 1 or value==15 and 3 or value))end
 for _,bad in ipairs({'16','-1','1.0','2 injected','999999999999999999','','01'})do assert(not settings.save('mock/',bad) and settings.parse(bad)==nil)end
 for _,failure in ipairs({'openFail','writeFail','closeFail'})do mode=failure;assert(not settings.save('mock/','5'))end
 io.open=rawOpen
@@ -662,8 +744,9 @@ assert(refused.depthWrites==1 and partial.depthWrites==2,'partial setter excepti
 print('PASS scoped thermal CustomDepth/decals: exact flag restoration, latest re-enable, no-op avoidance, range exit, rejected capture and partial-write failures')
 
 
--- Exercise the new preferred emitter separately; the preceding suite covers
--- installed assets being unavailable and the retained fallback paths.
+-- Retain parameter/coverage regressions for the Datasmith fallback. It may
+-- only be selected while the verified primary Unlit parent is unavailable.
+unlitParent.alive=false;loaded[vision.assets.silhouette.path]=nil
 loaded[vision.assets.uniform_emissive.path]=object({bUsedWithSkeletalMesh=true})
 s,pp,original,camera=session()
 local uniform,uniformOriginal=addActor(s,{slots=3})
@@ -671,7 +754,7 @@ uniformOriginal[1].BlendMode=1 -- Genuine masked clothing remains a hot surface.
 ready(s,3)
 assert(s.vision.materialSpec==vision.assets.uniform_emissive)
 local sensor=s.vision.material
-assert(sensor.parameters.LuminanceAmount==vision.TARGET_EMISSION)
+assert(sensor.parameters.LuminanceAmount==vision.TARGET_LEVELS.clothing)
 assert(sensor.parameters.LuminanceFilterMap==loaded[vision.assets.uniform_emissive.white_texture])
 for _,axis in ipairs({'R','G','B'})do
  assert(sensor.parameters.LuminanceFilter[axis]==1,'white hot must use a unit-white filter rather than squared HDR emission')
@@ -700,18 +783,19 @@ ready(s,3)
 assert(newUniformMIDs==2 and s.vision.stats.rejected==0)
 for _,material in pairs(localUniform.slots)do
  assert(material.parameters.LuminanceFilter.R==1 and material.parameters.LuminanceFilter.G==1 and material.parameters.LuminanceFilter.B==1)
- assert(material.parameters.LuminanceAmount==vision.TARGET_EMISSION and material.parameters.LuminanceFilterMap==loaded[vision.assets.uniform_emissive.white_texture])
+ assert(material.parameters.LuminanceAmount==vision.TARGET_LEVELS.clothing and material.parameters.LuminanceFilterMap==loaded[vision.assets.uniform_emissive.white_texture])
 end
 ready(s,9)
 for _,material in pairs(localUniform.slots)do
  assert(material.parameters.LuminanceFilter.R==1 and material.parameters.LuminanceFilter.G==256/vision.TARGET_EMISSION and material.parameters.LuminanceFilter.B==1/vision.TARGET_EMISSION)
- assert(material.parameters.LuminanceAmount==vision.TARGET_EMISSION)
+ assert(material.parameters.LuminanceAmount==vision.TARGET_LEVELS.clothing)
 end
 ready(s,2);for slot,value in pairs(localOriginal)do assert(localUniform.slots[slot]==value)end
 ready(s,3);assert(newUniformMIDs==2)
-for _,material in pairs(localUniform.slots)do assert(material.parameters.LuminanceFilter.G==1 and material.parameters.LuminanceAmount==vision.TARGET_EMISSION)end
+for _,material in pairs(localUniform.slots)do assert(material.parameters.LuminanceFilter.G==1 and material.parameters.LuminanceAmount==vision.TARGET_LEVELS.clothing)end
 vision.restore(s);assert(#pp.WeightedBlendables.Array==1)
 print('PASS component-owned uniform emitter copies texture/RGB/luminance, updates Fusion and reuses bounded cached MIDs')
+unlitParent.alive=true;loaded[vision.assets.silhouette.path]=unlitParent
 
 vision.clearPrewarm()
 local hostSession,hostPP,hostOriginal,hostCamera=session()
@@ -916,3 +1000,893 @@ do
         'fresh appearance identity replaces the captured source token before exact restoration')
 end
 print('PASS same-address appearance material refresh retains the latest source identity for restoration')
+
+vision.WORK_STEPS=defaultWorkSteps.steps
+vision.ARRAY_QUERIES=defaultWorkSteps.arrays
+;(function()
+    -- Real work counters, not scheduler counters: eight modular NPCs expose
+    -- 96 meshes / 1152 opaque slots, with duplicate component-tree discovery.
+    -- A single old target() call could read/write all 144 slots of one NPC.
+    local state,post=session();local rows,people={},{}
+    local calls={reads=0,writes=0,children=0,arrays=0}
+    local function total()return calls.reads+calls.writes+calls.children+calls.arrays end
+    for person=1,8 do
+        local mesh,originals,entry=addActor(state,{slots=12})
+        local components={mesh};people[#people+1]=entry
+        local function remember(component,source)
+            local readMaterial,writeMaterial=component.GetMaterial,component.SetMaterial
+            local captured={}
+            function component:GetMaterial(slot)
+                calls.reads=calls.reads+1;captured[slot]=true
+                return readMaterial(self,slot)
+            end
+            function component:SetMaterial(slot,material)
+                calls.writes=calls.writes+1
+                if material==state.vision.material then
+                    for i=0,11 do assert(captured[i],'complete original baseline must precede the first sensor write')end
+                end
+                return writeMaterial(self,slot,material)
+            end
+            rows[#rows+1]={mesh=component,originals=source}
+        end
+        remember(mesh,originals)
+        for _=2,12 do
+            local part,source=addActor(state,{slots=12,type=3,actor=entry.actor})
+            table.remove(state.worldExperiments.entries)
+            components[#components+1]=part;part.parent=mesh;remember(part,source)
+        end
+        function entry.actor:K2_GetComponentsByClass(class)
+            assert(class==loaded['/Script/Engine.MeshComponent']);calls.arrays=calls.arrays+1
+            return array(components)
+        end
+        function mesh:GetNumChildrenComponents()return #components-1 end
+        function mesh:GetChildComponent(index)
+            calls.children=calls.children+1;return components[index+2]
+        end
+    end
+    assert(vision.apply(state,9,log)) -- no LUT preparation confounds target work
+    local peak,completed,completedFrame=0,false,0
+    for frame=1,1800 do
+        local before=total();vision.update(state,frame/60)
+        local used=total()-before;peak=math.max(peak,used)
+        assert(used<=vision.WORK_STEPS*4,'a frame must not drain a whole modular NPC or mesh audit')
+        completed=true
+        for _,row in ipairs(rows)do for slot in pairs(row.originals)do
+            if row.mesh.slots[slot]~=state.vision.material then completed=false end
+        end end
+        if completed and calls.children>0 and calls.arrays>=8 then completedFrame=frame;break end
+    end
+    assert(completed and state.vision.stats.slots==1152,'every eligible modular slot must eventually receive the sensor')
+    assert(peak>0 and peak<=defaultWorkSteps.steps*4 and calls.children>0 and calls.arrays>=8)
+    print(string.format('Vision dense fixture: peak material/tree/array native calls per update=%d, full coverage after %d updates',peak,completedFrame))
+    local replacement=object({BlendMode=0});rows[1].mesh.slots[0]=replacement;rows[1].originals[0]=replacement
+    people[#people].expired=true
+    for frame=1801,3000 do
+        local before=total();vision.update(state,frame/60)
+        assert(total()-before<=defaultWorkSteps.steps*4,'appearance reapply and departed-actor restoration share the same cap')
+        if rows[1].mesh.slots[0]==state.vision.material and state.vision.actorCount==7 then break end
+    end
+    assert(state.vision.actorCount==7 and rows[1].mesh.slots[0]==state.vision.material)
+    vision.restore(state)
+    for _,row in ipairs(rows)do for slot,original in pairs(row.originals)do
+        assert(row.mesh.slots[slot]==original,'dense scene exit restores all current original slots')
+    end end
+    assert(#post.WeightedBlendables.Array==1,'dense scene releases all retained originals')
+end)()
+print('PASS shipping work cap counts real material/tree calls in 8 dense NPCs / 96 meshes / 1152 slots; eventual full coverage, reapply and exact restoration')
+
+;(function()
+    -- Interrupt once while the original baseline is only partly pinned, then
+    -- again while a complete baseline is partly written into the component.
+    for _,phase in ipairs({'capture','write'})do
+        local state,post=session();local mesh,originals=addActor(state,{slots=128})
+        assert(vision.apply(state,9,log))
+        local reached=false
+        for frame=1,100 do
+            vision.update(state,frame/60)
+            local record=state.vision.meshes[mesh.id]
+            if record then
+                local n=0;for _ in pairs(record.capturing or {})do n=n+1 end
+                reached=phase=='capture' and n>0 and n<128 and mesh.writes==0
+                    or phase=='write' and record.capturing==nil and mesh.writes>0 and mesh.writes<128
+            end
+            if reached then break end
+        end
+        assert(reached,'fixture must stop inside the requested suspended component phase: '..phase)
+        local prior=state.vision
+        if phase=='capture'then assert(vision.apply(state,2,log));run(state,6,3)
+        else vision.restore(state)end
+        assert(prior.workJob==nil,'mode/exit must cancel suspended component work')
+        for slot,original in pairs(originals)do assert(mesh.slots[slot]==original)end
+        vision.restore(state);assert(#post.WeightedBlendables.Array==1,'partial baseline pins may not survive cancellation')
+    end
+end)()
+print('PASS cancellation during partial 128-slot baseline capture and partial writes restores exactly and releases every staged pin')
+
+;(function()
+    local state=session();addActor(state,{slots=128})
+    assert(vision.apply(state,9,log))
+    local tick=0;vision.clock=function()tick=tick+.0006;return tick end
+    vision.update(state,0)
+    assert(state.vision.workSteps==1,'elapsed deadline must stop work before exhausting the hard cap')
+    vision.clock=function()return 0 end
+    local abandoned=state.vision
+    local readyWarm=false
+    for _=1,5 do readyWarm=vision.prewarm({world=world,camera=state.camera.CameraComponent},6,log)end
+    assert(readyWarm)
+    local before=nativeTouches;vision.abandon(state);vision.abandon(state)
+    assert(nativeTouches==before,'epoch retirement must not even query IsValid/GetAddress on old wrappers')
+    assert(not state.vision and abandoned.workJob==nil and abandoned.parts.retired
+        and not abandoned.world and not abandoned.camera and not abandoned.material and next(abandoned.pins)==nil)
+    vision.clearPrewarm();assert(nativeTouches==before,'abandoned global warm state cannot later restore old objects')
+end)()
+print('PASS elapsed work deadline and Lua-only epoch abandonment cancel jobs/material authority/prewarm without any native access')
+
+;(function()
+    local state,post,_,camera=session();local mesh,originals=addActor(state,{slots=3})
+    assert(vision.apply(state,9,log));run(state,30)
+    assert(mesh.slots[0]==state.vision.material)
+    local g=state.vision;local originalHost=camera.PostProcessSettings
+    camera.PostProcessSettings=setmetatable({}, {__index=function()error('departed camera host was read')end,
+        __newindex=function()error('departed camera host was written')end})
+    function camera:IsValid()error('departed camera component queried')end
+    g.illuminator=object();function g.illuminator:K2_DestroyActor()error('departed illuminator queried')end
+    g.lut={destroy=function()error('departed LUT queried')end}
+    assert(vision.restoreTargets(state,{world=object()})==false)
+    assert(mesh.slots[0]==g.material,'parked leases may not restore until the fresh world matches')
+    function state.pawn:GetAddress()error('departed pawn queried')end
+    function state.camera:GetAddress()error('departed camera actor queried')end
+    assert(vision.restoreTargets(state,{world=world,pawn=object(),pc=object()}))
+    for slot,original in pairs(originals)do assert(mesh.slots[slot]==original)end
+    assert(g.workJob==nil and next(g.pins)~=nil,'material-only handoff must leave camera pins untouched')
+    camera.PostProcessSettings=originalHost
+    local before=nativeTouches;vision.abandon(state);assert(nativeTouches==before)
+    assert(#post.WeightedBlendables.Array>1,'abandon must not compact a departed native host')
+end)()
+print('PASS same-world target-only restoration uses proven NPC leases without touching old camera/RT/illuminator hosts, then retires authority')
+
+;(function()
+    for _,phase in ipairs({'capture','write'})do
+        local state,post=session();local mesh=addActor(state,{slots=128})
+        assert(vision.apply(state,9,log));local reached=false
+        for frame=1,100 do
+            vision.update(state,frame/60)
+            local r=state.vision.meshes[mesh.id]
+            reached=r and (phase=='capture' and r.capturing and next(r.capturing)~=nil and mesh.writes==0
+                or phase=='write' and mesh.writes>0 and mesh.writes<128)
+            if reached then break end
+        end
+        assert(reached)
+        local foreign=object();function foreign:GetWorld()return world end
+        mesh.owner=foreign;local writes=mesh.writes
+        run(state,180,3);vision.restore(state)
+        assert(mesh.writes==writes,'resumed capture/write may not mutate a component transferred to another owner')
+        assert(#post.WeightedBlendables.Array==1)
+    end
+    local state,post=session();local opts={slots=1};local mesh,originals=addActor(state,opts)
+    assert(vision.apply(state,9,log));run(state,30)
+    for slot=1,127 do originals[slot]=object({BlendMode=0});mesh.slots[slot]=originals[slot]end
+    opts.slots=128
+    local reached=false
+    for frame=1,150 do
+        vision.update(state,2+frame/60)
+        local r=state.vision.meshes[mesh.id]
+        if r and r.capturing and next(r.capturing)~=nil then reached=true;break end
+    end
+    assert(reached,'fixture must suspend newly generated slot capture on an existing thermal component')
+    vision.restore(state)
+    for slot,original in pairs(originals)do assert(mesh.slots[slot]==original)end
+    assert(#post.WeightedBlendables.Array==1,'late-slot staged pins must also be cancelled')
+end)()
+print('PASS suspended work rechecks transferred-owner leases before writes; cancellation of 127 new late slots preserves every original and frees staged pins')
+
+;(function()
+    local state,post=session();local mesh,originals=addActor(state,{slots=128})
+    assert(vision.apply(state,9,log));local captured=false
+    for frame=1,100 do
+        vision.update(state,frame/60)
+        local r=state.vision.meshes[mesh.id]
+        captured=r and r.capturing and r.capturing[0]~=nil and r.capturing[1]~=nil and mesh.writes==0
+        if captured then break end
+    end
+    assert(captured)
+    local latest=object({BlendMode=0});local optical=object({BlendMode=2})
+    mesh.slots[0]=latest;mesh.slots[1]=optical
+    originals[0]=latest;originals[1]=optical
+    for frame=1,250 do
+        vision.update(state,3+frame/60)
+        if state.vision.stats.slots==127 then break end
+    end
+    assert(state.vision.stats.slots==127 and mesh.slots[0]==state.vision.material and mesh.slots[1]==optical,
+        'deferred write must recheck latest appearance and retain a section that became translucent')
+    vision.restore(state)
+    for slot,original in pairs(originals)do assert(mesh.slots[slot]==original,'exit restores the newer appearance from before the deferred setter')end
+    assert(#post.WeightedBlendables.Array==1)
+end)()
+print('PASS appearance changes between deferred capture/write refresh the baseline; newly translucent sections remain untouched and all new originals restore exactly')
+
+;(function()
+    vision.WORK_STEPS=1
+    for _,phase in ipairs({'component-array','attached-array'})do
+        local state=session();local mesh,_,entry=addActor(state,{slots=1})
+        entry.name=entry.actor.fname
+        local arrays,attached=0,0
+        function entry.actor:K2_GetComponentsByClass()
+            arrays=arrays+1;return array({mesh})
+        end
+        function entry.actor:GetAttachedActors()attached=attached+1 end
+        assert(vision.apply(state,9,log));local reached=false
+        for frame=1,40 do
+            vision.update(state,frame/60)
+            reached=phase=='component-array' and state.vision.stats.scans==1 and arrays==0
+                or phase=='attached-array' and arrays==1 and attached==0
+            if reached then break end
+        end
+        assert(reached)
+        entry.actor.fname='ReusedActorDuringDiscovery'
+        run(state,20,.7)
+        assert(arrays==(phase=='component-array' and 0 or 1)and attached==0,
+            'resumed discovery may not call native component/attachment getters on a replaced actor')
+        vision.restore(state)
+    end
+    local state=session();local mesh,_,entry=addActor(state,{slots=1,renderer='groom'})
+    local countReads,childReads=0,0
+    function mesh:GetNumChildrenComponents()countReads=countReads+1;return 1 end
+    function mesh:GetChildComponent()childReads=childReads+1;return null end
+    assert(vision.apply(state,9,log));local reached=false
+    for frame=1,60 do
+        vision.update(state,frame/60)
+        if countReads==1 and childReads==0 then reached=true;break end
+    end
+    assert(reached);mesh.fname='ReusedComponentBeforeChildRead';run(state,10,1)
+    assert(childReads==0,'child traversal must recheck its queued component identity after yielding')
+    vision.restore(state);vision.WORK_STEPS=defaultWorkSteps.steps
+end)()
+print('PASS suspended discovery revalidates exact actor/component identities before native array and child getters')
+
+;(function()
+    -- World changes can occur during idle prewarm, with no active FPV session.
+    local state=session();local ready=false
+    for _=1,5 do ready=vision.prewarm({world=world,camera=state.camera.CameraComponent},6,log)end
+    assert(ready)
+    local before=nativeTouches
+    vision.abandon(nil);vision.abandon(nil);vision.clearPrewarm()
+    assert(nativeTouches==before,'idle epoch disposal must forget global warm handles without querying a native host')
+end)()
+print('PASS idle nil-session epoch abandonment also retires global prewarm with zero native calls')
+
+;(function()
+    -- Mirror LuaMadeSimple::process_lua_function: native bindings reject an
+    -- unregistered lua_State. A Lua-created coroutine is not registered by
+    -- C++ Lua::new_thread(). This caused live candidates>0 / scans=0 because
+    -- vision's protected IsValid() calls swallowed the registry error.
+    vision.fixtureNativeState=coroutine.running();vision.fixtureNativeErrors=0
+    local specimen=object()
+    local unregistered=coroutine.create(function()return pcall(specimen.IsValid,specimen)end)
+    local resumed,accepted,why=coroutine.resume(unregistered)
+    assert(resumed and not accepted and tostring(why):find('lua_instances',1,true))
+    assert(vision.fixtureNativeErrors==1);vision.fixtureNativeErrors=0
+    local function exerciseCaller()
+        local state,post=session();local body,originals,entry=addActor(state,{slots=7})
+        local frame=0
+        function entry.actor:K2_GetComponentsByClass()
+            local born=frame;local values={body}
+            -- Native return arrays may not be held across frame boundaries.
+            return setmetatable({}, {__index=function(_,key)
+                assert(frame==born,'a native temporary component array survived into a later frame')
+                if key=='GetArrayNum'then return function()return #values end end
+                return values[key]
+            end})
+        end
+        assert(vision.apply(state,9,log));local done=false
+        for tick=1,160 do
+            frame=tick;vision.update(state,tick/60)
+            assert(state.vision.arrayQueries<=defaultWorkSteps.arrays)
+            done=state.vision.stats.slots==7
+            if done then break end
+        end
+        assert(done and state.vision.stats.scans>0 and #state.vision.meshOrder==1,
+            'registered caller must discover and heat NPC slots instead of silently rejecting every candidate')
+        assert(vision.fixtureNativeErrors==0,'target work must never switch to an unregistered Lua state')
+        vision.restore(state)
+        for slot,original in pairs(originals)do assert(body.slots[slot]==original)end
+        assert(#post.WeightedBlendables.Array==1)
+    end
+    exerciseCaller()
+    -- EngineTick may itself be delivered on a C++-registered non-main state.
+    -- The contract is preservation of the calling state, not isMain=true.
+    local registered=coroutine.create(function()
+        vision.fixtureNativeState=coroutine.running();exerciseCaller();return true
+    end)
+    assert(coroutine.resume(registered));assert(coroutine.status(registered)=='dead')
+    assert(vision.fixtureNativeErrors==0)
+    vision.fixtureNativeState=nil;vision.fixtureNativeErrors=nil
+end)()
+print('PASS UE4SS native registry contract: no Lua-created worker handoff, current caller preserved including registered non-main EngineTick, temporary arrays copied within their frame')
+
+;(function()
+    for _,failure in ipairs({'silent-once','throw-after-write','silent-always'})do
+        local state,post=session();local mesh,originals=addActor(state,{slots=1})
+        assert(vision.apply(state,9,log));run(state,40)
+        local sensor=state.vision.material;assert(mesh.slots[0]==sensor)
+        local setter=mesh.SetMaterial;local attempts=0
+        function mesh:SetMaterial(slot,value)
+            assert(vision.fixtureSensorDark(sensor),'owned HDR emitter must stop before the first mesh restore setter')
+            assert(slot==0 and value==originals[0]);attempts=attempts+1
+            if failure=='silent-always'or failure=='silent-once'and attempts==1 then return end
+            setter(self,slot,value)
+            if failure=='throw-after-write'then error('native exception after successful restore')end
+        end
+        local report=vision.restore(state)
+        assert(report.materialsQuenched==1 and report.quenchFailures==0)
+        assert(attempts==(failure=='throw-after-write'and 1 or 2),'restore retry must be bounded and use native readback')
+        assert(report.slotsRestored==(failure=='silent-always'and 0 or 1))
+        assert(report.slotsUnrestored==(failure=='silent-always'and 1 or 0))
+        assert(mesh.slots[0]==(failure=='silent-always'and sensor or originals[0]))
+        assert(vision.fixtureSensorDark(sensor),'even an unrestorable slot must not retain an emitting private MID')
+        assert(not state.vision and #post.WeightedBlendables.Array==1)
+        assert(logs[#logs]:find('Vision cleanup:',1,true),'cleanup must report real restoration outcome, including silent native failures')
+    end
+    local state=session();local mesh,_,entry=addActor(state,{slots=1})
+    -- A null restoration baseline must not make a thrown getter look like
+    -- successful native null readback. Keep the eligible real asset source.
+    mesh.slots[0]=nil
+    assert(vision.apply(state,9,log));run(state,40)
+    assert(state.vision.stats.slots==1)
+    local sensor=state.vision.material;local writes=mesh.writes
+    function mesh:GetMaterial()error('native material getter unavailable during teardown')end
+    local report=vision.restore(state)
+    assert(report.slotsUnrestored==1 and report.slotsRetained==0 and mesh.writes==writes)
+    assert(vision.fixtureSensorDark(sensor))
+end)()
+print('PASS thermal exit quenches private HDR before exact target restoration; silent failures retry once, throw-after-write uses readback, persistent failure is reported without retained emission or pins')
+
+;(function()
+    local state,post=session();local mesh,originals=addActor(state,{slots=2})
+    local setter=mesh.SetMaterial;local instances={}
+    function mesh:SetMaterial(slot,value)
+        if state.vision and value==state.vision.material then return end
+        setter(self,slot,value)
+    end
+    function mesh:CreateDynamicMaterialInstance(slot,parent,name)
+        local mid=materialLibrary:CreateDynamicMaterialInstance(world,parent,name,0)
+        instances[#instances+1]=mid;self.slots[slot]=mid;return mid
+    end
+    assert(vision.apply(state,9,log));run(state,40)
+    local shared=state.vision.material;assert(#instances==2)
+    ready(state,2);run(state,40,1)
+    assert(vision.fixtureSensorDark(shared))
+    for _,mid in ipairs(instances)do assert(vision.fixtureSensorDark(mid))end
+    for slot,original in pairs(originals)do assert(mesh.slots[slot]==original)end
+    assert(vision.apply(state,9,log));run(state,40,2)
+    assert(#instances==2 and vision.fixtureSensorHot(shared,true))
+    for _,mid in ipairs(instances)do assert(vision.fixtureSensorHot(mid,true))end
+    local report=vision.restore(state)
+    assert(report.materialsQuenched==3 and report.slotsRestored==2 and report.slotsUnrestored==0)
+    for _,mid in ipairs(instances)do assert(vision.fixtureSensorDark(mid))end
+    for slot,original in pairs(originals)do assert(mesh.slots[slot]==original)end
+    assert(#post.WeightedBlendables.Array==1)
+end)()
+print('PASS passive mode and final exit quench all identity-owned shared/local MIDs; returning thermal reuses and reactivates only the bounded private cache')
+
+;(function()
+    for _,changed in ipairs({'owner','sensor-identity'})do
+        local state,post=session();local mesh=addActor(state,{slots=1})
+        assert(vision.apply(state,9,log));run(state,40)
+        local sensor=state.vision.material;local writes=mesh.writes
+        local vectorWrites=0;local vectorSetter=sensor.SetVectorParameterValue
+        function sensor:SetVectorParameterValue(key,value)
+            vectorWrites=vectorWrites+1;vectorSetter(self,key,value)
+        end
+        if changed=='owner'then
+            mesh.owner=object();function mesh.owner:GetWorld()return world end
+        else sensor.fname='UnrelatedMaterialAtReusedAddress'end
+        local report=vision.restore(state)
+        assert(mesh.writes==writes,'cleanup cannot restore a transferred mesh or replace a foreign/recycled material')
+        if changed=='owner'then
+            assert(vectorWrites==1 and vision.fixtureSensorDark(sensor) and report.slotsUnleased==1)
+        else
+            assert(vectorWrites==0 and report.materialsSkipped==1 and report.slotsForeign==1,
+                'private-material authority requires full captured identity, not raw address/IsValid')
+        end
+        assert(#post.WeightedBlendables.Array==1)
+    end
+    local state=session();local mesh=addActor(state,{slots=1})
+    local setter=mesh.SetMaterial;local cached
+    function mesh:SetMaterial(slot,value)
+        if state.vision and value==state.vision.material then return end
+        setter(self,slot,value)
+    end
+    function mesh:CreateDynamicMaterialInstance(slot,parent,name)
+        cached=materialLibrary:CreateDynamicMaterialInstance(world,parent,name,0)
+        self.slots[slot]=cached;return cached
+    end
+    assert(vision.apply(state,9,log));run(state,40);ready(state,2);run(state,40,1)
+    assert(vision.fixtureSensorDark(cached))
+    cached.fname='ForeignMaterialAtCachedLocalAddress'
+    local attempts=0
+    local function rejectForeignWrite()attempts=attempts+1;error('foreign cached MID parameter write')end
+    cached.SetScalarParameterValue=rejectForeignWrite;cached.SetVectorParameterValue=rejectForeignWrite
+    cached.SetTextureParameterValue=rejectForeignWrite
+    assert(vision.apply(state,9,log));run(state,40,2)
+    assert(attempts==0 and mesh.slots[0]~=cached,
+        'thermal reactivation must neither reparameterize nor reassign a recycled cached private MID')
+    vision.restore(state);assert(attempts==0)
+end)()
+print('PASS transferred NPC ownership never grants a restore setter; private emission shutdown rejects a reused material identity and never mutates foreign parameters')
+
+;(function()
+    local state,post=session();local mesh,originals=addActor(state,{slots=1})
+    assert(vision.apply(state,9,log));run(state,40)
+    local sensor=state.vision.material;local vectorSetter=sensor.SetVectorParameterValue
+    function sensor:SetVectorParameterValue(key,value)
+        if value.R==0 and value.G==0 and value.B==0 then return end;vectorSetter(self,key,value)
+    end
+    local report=vision.restore(state)
+    assert(report.quenchFailures==1 and report.materialsQuenched==0,'silent emission setter failure must be reported through parameter readback')
+    assert(report.slotsRestored==1 and report.slotsUnrestored==0 and mesh.slots[0]==originals[0],
+        'failed private emission shutdown may not abort exact outfit restoration')
+    assert(#post.WeightedBlendables.Array==1)
+end)()
+print('PASS silent private-emission shutdown failure is diagnosed without preventing target material or engine-reference restoration')
+
+;(function()
+    local state,post=session();local mesh,originals=addActor(state,{slots=1})
+    local setter=mesh.SetMaterial;local failedMID,attempts,rollbacks
+    attempts,rollbacks=0,0
+    function mesh:SetMaterial(slot,value)
+        if value==originals[slot]then
+            rollbacks=rollbacks+1
+            assert(vision.fixtureSensorDark(failedMID),'a rejected fallback must be quenched before even a failed rollback')
+            return
+        end
+        if state.vision and value==state.vision.material then return end
+        setter(self,slot,value)
+    end
+    function mesh:CreateDynamicMaterialInstance(slot,parent,name)
+        attempts=attempts+1
+        failedMID=materialLibrary:CreateDynamicMaterialInstance(world,parent,name,0)
+        function failedMID:SetTextureParameterValue()error('local texture parameter unavailable after emission was written')end
+        self.slots[slot]=failedMID;return failedMID
+    end
+    assert(vision.apply(state,9,log));run(state,80)
+    assert(attempts==1 and rollbacks==2 and vision.fixtureSensorDark(failedMID))
+    assert(mesh.slots[0]==failedMID and #state.vision.meshOrder==0)
+    assert(not next(state.vision.localMaterials)and not state.vision.pins[failedMID:GetAddress()],
+        'failed private fallback cannot stay emitting after its bounded authority/pin is discarded')
+    vision.restore(state);assert(#post.WeightedBlendables.Array==1)
+end)()
+print('PASS component fallback parameter failure plus silent original-rollback rejection quenches the private MID before discarding its lease, with two bounded restore attempts and no repeated allocation')
+
+;(function()
+    local priorSteps,priorArrays=vision.WORK_STEPS,vision.ARRAY_QUERIES
+    -- One indivisible native phase consumes an entire frame in a stalled
+    -- game. A large NPC must not prevent the other visible bodies heating.
+    vision.WORK_STEPS=1;vision.ARRAY_QUERIES=1
+    local state,post=session();local heavy,originals,person=addActor(state,{slots=128})
+    local heavyArrays=0
+    function person.actor:K2_GetComponentsByClass()
+        heavyArrays=heavyArrays+1;return array({heavy})
+    end
+    local small={}
+    for _=1,8 do
+        local mesh,source=addActor(state,{slots=1});small[#small+1]={mesh=mesh,source=source}
+    end
+    assert(vision.apply(state,9,log))
+    local heatedAt
+    for frame=1,200 do
+        vision.update(state,frame*.5)
+        local complete=true
+        for _,row in ipairs(small)do if row.mesh.slots[0]~=state.vision.material then complete=false end end
+        if complete then heatedAt=frame;break end
+    end
+    assert(heatedAt,'eight small bodies must heat before a128slot NPC can monopolize200budgeted updates')
+    assert(heavy.slots[0]==originals[0]and heavyArrays==0,
+        'other bodies must heat while the dense body baseline is still incomplete, before its attachment enumeration')
+    for frame=201,1800 do
+        vision.update(state,frame*.5)
+        if heavy.slots[127]==state.vision.material and heavyArrays>0 then break end
+    end
+    for slot in pairs(originals)do assert(heavy.slots[slot]==state.vision.material,'dense mesh still receives eventual full coverage')end
+    assert(heavyArrays>0 and #state.vision.primaryWork+ #state.vision.backgroundWork<=vision.MAX_ACTORS,
+        'background attachments resume and continuation queues remain bounded')
+    vision.restore(state)
+    for slot,value in pairs(originals)do assert(heavy.slots[slot]==value)end
+    for _,row in ipairs(small)do assert(row.mesh.slots[0]==row.source[0])end
+    assert(#post.WeightedBlendables.Array==1)
+    vision.WORK_STEPS=priorSteps;vision.ARRAY_QUERIES=priorArrays
+    print(string.format('Vision fairness fixture:8other bodies heated after%d single-phase frames before128slot body/attachments; full coverage and exact exit restore',heatedAt))
+end)()
+print('PASS body-first round-robin heat coverage prevents one dense NPC starving other bodies under long frame gaps; background details still complete')
+
+;(function()
+    local oldSteps,oldArrays=vision.WORK_STEPS,vision.ARRAY_QUERIES
+    vision.WORK_STEPS=1;vision.ARRAY_QUERIES=1
+    local state,post=session();local pieces,held={},{ }
+    for _=1,6 do
+        local body,originals,entry=addActor(state,{slots=1})
+        local owned={body};pieces[#pieces+1]={mesh=body,source=originals}
+        for _=1,2 do
+            local part,source=addActor(state,{slots=1,type=3,actor=entry.actor})
+            table.remove(state.worldExperiments.entries);part.parent=body
+            owned[#owned+1]=part;pieces[#pieces+1]={mesh=part,source=source}
+        end
+        entry.actor.agent=true
+        local equipment,source,equipmentEntry=addActor(state,{slots=128,type=3})
+        table.remove(state.worldExperiments.entries);held[#held+1]={mesh=equipment,source=source}
+        function equipmentEntry.actor:GetAttachParentActor()return entry.actor end
+        function entry.actor:GetAttachedActors(out)out[1]=equipmentEntry.actor end
+        function entry.actor:K2_GetComponentsByClass()return array(owned)end
+        function equipmentEntry.actor:K2_GetComponentsByClass()return array({equipment})end
+    end
+    assert(vision.apply(state,9,log))
+    local completedAt
+    for frame=1,400 do
+        vision.update(state,frame*.5)
+        local complete=true
+        for _,row in ipairs(pieces)do if row.mesh.slots[0]~=state.vision.material then complete=false end end
+        if complete then completedAt=frame;break end
+    end
+    assert(completedAt,'heads/outfits of all6NPCs must receive body-priority coverage')
+    for _,row in ipairs(held)do assert(row.mesh.slots[0]==row.source[0],'dense held equipment must not precede visible body pieces')end
+    vision.restore(state)
+    for _,row in ipairs(pieces)do assert(row.mesh.slots[0]==row.source[0])end
+    for _,row in ipairs(held)do for slot,value in pairs(row.source)do assert(row.mesh.slots[slot]==value)end end
+    assert(#post.WeightedBlendables.Array==1)
+    vision.WORK_STEPS=oldSteps;vision.ARRAY_QUERIES=oldArrays
+    print(string.format('Vision modular priority fixture:18body/head/outfit meshes across6NPCs heated after%dsingle-phase frames before dense held equipment',completedAt))
+end)()
+print('PASS modular skinned body parts receive fair priority over held actors while exact ownership and cancellation restoration remain intact')
+
+;(function()
+    local priorSteps,priorArrays,priorClock=vision.WORK_STEPS,vision.ARRAY_QUERIES,vision.clock
+    -- Charge reflected validity/address getters against the real scheduler
+    -- deadline. Unlike a fixed clock or a one-step cap, selection, ownership
+    -- checks and material phases all consume this same frame budget.
+    vision.WORK_STEPS=0
+    local state,post=session();assert(vision.apply(state,9,log))
+    for frame=1,5 do vision.update(state,frame/35)end
+    local first,firstSource,entry=addActor(state,{slots=32})
+    local actor=entry.actor;local retired={{mesh=first,source=firstSource}}
+    vision.WORK_STEPS=priorSteps;vision.ARRAY_QUERIES=1
+    vision.fixtureNativeCost=.000004;vision.fixtureNativeTime=0;vision.clock=function()return vision.fixtureNativeTime end
+    vision.update(state,1)
+    local g=state.vision;local id=actor:GetAddress();local old=g.actors[id]
+    assert(old and g.pendingScans==1 and #g.primaryWork==1 and g.meshes[first.id].busy,
+        'native getter cost must leave the first material transaction queued')
+    local latest,latestSource,tracked
+    for generation=1,3 do
+        latest,latestSource=addActor(state,{slots=3,type=3,actor=actor})
+        table.remove(state.worldExperiments.entries)
+        actor.Mesh=latest
+        -- The scanner can publish a new row while the previous transaction
+        -- is paused. The actor identity is unchanged; its body can also change.
+        entry={actor=actor,mesh=latest,type=1,position={X=0,Y=0,Z=0}}
+        state.worldExperiments.entries[1]=entry
+        g.workTurn=0
+        vision.update(state,1+generation/35)
+        tracked=g.actors[id]
+        assert(tracked and tracked~=old and tracked.entry==entry,
+            'replacement cache row must start its own tracked generation')
+        assert(g.meshes[latest.id]and g.meshes[latest.id].ownership.root==tracked.root,
+            'new body transaction must exist before older queued scans cancel')
+        if generation<3 then retired[#retired+1]={mesh=latest,source=latestSource}end
+        old=tracked
+    end
+    local completeAt
+    for frame=1,900 do
+        vision.update(state,2+frame/35)
+        assert(g.actors[id]==tracked and g.actorCount==1,
+            'an older queued scan cannot retire the current actor generation')
+        local current=g.meshes[latest.id]
+        assert(not current or not current.retiring,
+            'old generation cancellation cannot retire the new body record')
+        assert(g.pendingScans>=0 and g.pendingScans<=4 and g.initialScans>=0
+            and g.initialScans<=g.pendingScans and #(g.primaryWork or {})+#(g.backgroundWork or {})<=4,
+            'row replacement must leave a bounded, consistently counted queue')
+        local complete=g.pendingScans==0
+        for slot in pairs(latestSource)do if latest.slots[slot]~=g.material then complete=false end end
+        for _,row in ipairs(retired)do
+            for slot,source in pairs(row.source)do if row.mesh.slots[slot]~=source then complete=false end end
+        end
+        if complete then completeAt=frame;break end
+    end
+    assert(completeAt,'native-cost frames must eventually heat the latest body and restore retired bodies')
+    vision.restore(state)
+    for slot,source in pairs(latestSource)do assert(latest.slots[slot]==source)end
+    assert(#post.WeightedBlendables.Array==1)
+    vision.fixtureNativeCost=0;vision.fixtureNativeTime=0
+    vision.WORK_STEPS,vision.ARRAY_QUERIES,vision.clock=priorSteps,priorArrays,priorClock
+    print(string.format('Vision replacement fixture: latest body heated and3retired bodies restored after%dnative-cost35FPSupdates',completeAt))
+end)()
+print('PASS queued stale scans retire only their own actor/root generation during cache-row and body replacement, with native getter cost and bounded eventual coverage')
+
+;(function()
+    local priorSteps,priorArrays,priorClock=vision.WORK_STEPS,vision.ARRAY_QUERIES,vision.clock
+    vision.WORK_STEPS=0
+    local state,post=session();assert(vision.apply(state,9,log))
+    for frame=1,5 do vision.update(state,frame/35)end
+    local bodies={}
+    for _=1,29 do
+        local mesh,source,entry=addActor(state,{slots=7})
+        entry.key=entry.actor:GetAddress();entry.name=entry.actor:GetFName()
+        bodies[#bodies+1]={mesh=mesh,source=source,entry=entry}
+    end
+    vision.WORK_STEPS=priorSteps;vision.ARRAY_QUERIES=1
+    vision.fixtureNativeCost=.000008;vision.fixtureNativeTime=0;vision.clock=function()return vision.fixtureNativeTime end
+    local g=state.vision;local completeAt
+    for frame=1,300 do
+        if frame==35 then
+            for i=1,3 do
+                local row=bodies[i];row.tracked=assert(g.actors[row.entry.key]);row.writes=row.mesh.writes
+                row.entry.suspended=true
+            end
+        elseif frame==42 then for i=1,3 do bodies[i].entry.suspended=false end end
+        vision.update(state,frame/35)
+        if frame>=35 and frame<42 then
+            for i=1,3 do
+                local row=bodies[i]
+                assert(g.actors[row.entry.key]==row.tracked and row.mesh.writes==row.writes,
+                    'temporary missing scanner sample must pause writes without retiring the actor generation')
+            end
+        end
+        assert(g.workSteps<=priorSteps and g.arrayQueries<=1 and g.pendingScans<=29
+            and #(g.primaryWork or {})+#(g.backgroundWork or {})<=29,
+            'native-cost discovery and paused rows must preserve shipping phase/query and queue bounds')
+        local complete=true
+        for _,row in ipairs(bodies)do
+            for slot in pairs(row.source)do if row.mesh.slots[slot]~=g.material then complete=false end end
+        end
+        if complete then completeAt=frame;break end
+    end
+    assert(completeAt,
+        '29 pending NPC bodies must heat within300 native-cost35FPSupdates; reflected rediscovery cannot consume their phase budget')
+    vision.restore(state)
+    for _,row in ipairs(bodies)do for slot,source in pairs(row.source)do assert(row.mesh.slots[slot]==source)end end
+    assert(#post.WeightedBlendables.Array==1)
+    vision.fixtureNativeCost=0;vision.fixtureNativeTime=0
+    vision.WORK_STEPS,vision.ARRAY_QUERIES,vision.clock=priorSteps,priorArrays,priorClock
+    print(string.format('Vision getter-cost fixture:29NPCs/203slots heated after%dupdates at35FPS, including3temporarily suspended rows',completeAt))
+end)()
+print('PASS pending keyed rows avoid reflected rediscovery; transient scanner suspension preserves generations and all bodies heat under a shared native getter deadline')
+
+;(function()
+    local priorSteps=vision.WORK_STEPS
+    local state,post=session();local growing=addActor(state,{slots=1})
+    local slots=1;function growing:GetNumMaterials()return slots end
+    ready(state,9);run(state,60,1)
+    local blocked,blockedSource,entry=addActor(state,{slots=32})
+    entry.key=entry.actor:GetAddress();entry.name=entry.actor:GetFName()
+    vision.WORK_STEPS=1
+    local g=state.vision;local pausedAt,tracked
+    for frame=1,300 do
+        local now=3+frame/35;vision.update(state,now)
+        local r=g.meshes[blocked.id]
+        if r and r.capturing and next(r.capturing)then
+            pausedAt=now;tracked=g.actors[entry.key];break
+        end
+    end
+    assert(pausedAt and tracked and g.initialScans>0,'fixture must pause an initial scan after retaining a real original')
+    entry.suspended=true;local blockedWrites=blocked.writes
+    local outfit,late=object({BlendMode=0}),object({BlendMode=0})
+    growing.slots[0]=outfit;growing.slots[1]=late;slots=2
+    growing:GetSkinnedAsset().Materials[2]={MaterialInterface=late}
+    local newcomer,newSource=addActor(state,{slots=1})
+    local completeAt
+    for frame=1,600 do
+        local now=pausedAt+frame/35;vision.update(state,now)
+        if frame<=10 then
+            assert(g.actors[entry.key]==tracked and blocked.writes==blockedWrites,
+                'a short missing sample must preserve its generation without writing or restoring slots')
+        end
+        assert(g.pendingScans>=0 and g.pendingScans<=vision.MAX_ACTORS and g.initialScans>=0
+            and g.initialScans<=g.pendingScans and #g.primaryWork+#g.backgroundWork<=vision.MAX_ACTORS)
+        if not g.actors[entry.key]and not g.meshes[blocked.id]and g.initialScans==0
+            and growing.slots[0]==g.material and growing.slots[1]==g.material and newcomer.slots[0]==g.material then
+            completeAt=frame;break
+        end
+    end
+    assert(completeAt and completeAt/35>=vision.SUSPEND_SECONDS,
+        'permanent suspension must retire after its grace and unblock newcomers, outfit repairs and late-slot audits')
+    for slot,original in pairs(blockedSource)do
+        assert(blocked.slots[slot]==original and not g.pins[original:GetAddress()],
+            'timed-out capture must restore and release every retained original')
+    end
+    vision.restore(state)
+    assert(growing.slots[0]==outfit and growing.slots[1]==late and newcomer.slots[0]==newSource[0])
+    assert(#post.WeightedBlendables.Array==1)
+    vision.WORK_STEPS=priorSteps
+end)()
+print('PASS permanent scanner suspension has a bounded grace, releases initial-scan and pin retention, and permits new bodies, outfit repairs and late-slot audits')
+
+;(function()
+    local priorSteps=vision.WORK_STEPS
+    for _,busy in ipairs({false,true})do
+        local state,post=session();ready(state,9)
+        local mesh,source,entry=addActor(state,{slots=busy and 16 or 1})
+        entry.key=entry.actor:GetAddress();entry.name=entry.actor:GetFName()
+        vision.WORK_STEPS=1;local g=state.vision;local reached
+        for frame=1,300 do
+            vision.update(state,1+frame/35)
+            local r=g.meshes[mesh.id]
+            if busy and r and r.capturing and next(r.capturing)
+                or not busy and r and not r.busy and mesh.slots[0]==g.material then reached=true;break end
+        end
+        assert(reached,'range fixture must reach its pending or completed material transaction')
+        entry.suspended=true;state.flight.p.x=200
+        -- Hold EngineTick time fixed: retirement must follow scalar range,
+        -- independently of the suspension grace or native rediscovery.
+        for _=1,300 do
+            vision.update(state,20)
+            if not g.actors[entry.key]and not g.meshes[mesh.id]and g.initialScans==0 then break end
+        end
+        assert(not g.actors[entry.key]and not g.meshes[mesh.id]and g.initialScans==0,
+            'suspended actors outside the camera range must retire even before their grace elapses')
+        for slot,original in pairs(source)do assert(mesh.slots[slot]==original)end
+        vision.restore(state);assert(#post.WeightedBlendables.Array==1)
+    end
+    vision.WORK_STEPS=priorSteps
+end)()
+print('PASS scalar camera range retires suspended busy and completed transactions immediately, with exact restoration and no grace-clock advance')
+
+;(function()
+    local priorSteps=vision.WORK_STEPS
+    local state,post=session();ready(state,9)
+    local old,oldSource,entry=addActor(state,{slots=16})
+    entry.key=entry.actor:GetAddress();entry.name=entry.actor:GetFName()
+    vision.WORK_STEPS=1;local g=state.vision;local captured
+    for frame=1,300 do
+        vision.update(state,1+frame/35)
+        local r=g.meshes[old.id]
+        if r and r.capturing and next(r.capturing)then captured=true;break end
+    end
+    assert(captured)
+    local previous=g.actors[entry.key];entry.suspended=true
+    vision.update(state,20)
+    local latest,latestSource=addActor(state,{slots=1,type=3,actor=entry.actor})
+    table.remove(state.worldExperiments.entries);entry.actor.Mesh=latest
+    local replacement={actor=entry.actor,mesh=latest,key=entry.key,name=entry.name,type=1,position={X=0,Y=0,Z=0}}
+    state.worldExperiments.entries[1]=replacement
+    local transferred=object();function transferred:GetWorld()return world end
+    old.owner=transferred;local oldWrites=old.writes
+    -- Publish the replacement generation after the old grace has elapsed,
+    -- before selecting its delayed continuation again.
+    g.workTurn=0;vision.update(state,21.1)
+    local current=assert(g.actors[entry.key]);assert(current~=previous)
+    for frame=1,600 do
+        vision.update(state,21.1+frame/35)
+        local row=g.actors[entry.key]
+        assert(row==current,'a stale timeout cannot remove the replacement actor generation')
+        assert(old.writes==oldWrites,'timeout or old-generation cancellation cannot restore a transferred mesh')
+        if current and not g.meshes[old.id]and latest.slots[0]==g.material and g.initialScans==0 then break end
+    end
+    assert(current and g.actors[entry.key]==current and g.actorCount==1 and #g.actorOrder==1
+        and g.actorOrder[1]==entry.key and not g.meshes[old.id]and latest.slots[0]==g.material,
+        'timed-out replaced work cannot remove the replacement actor generation or its body transaction')
+    for _,original in pairs(oldSource)do assert(not g.pins[original:GetAddress()])end
+    vision.restore(state)
+    assert(old.writes==oldWrites and latest.slots[0]==latestSource[0]and #post.WeightedBlendables.Array==1)
+    vision.WORK_STEPS=priorSteps
+end)()
+print('PASS suspended replacement cancellation preserves the current actor generation and still rejects restoration to transferred component ownership')
+
+;(function()
+    local priorSteps,priorArrays,priorClock=vision.WORK_STEPS,vision.ARRAY_QUERIES,vision.clock
+    vision.WORK_STEPS=0;vision.clock=function()return 0 end
+    local state,post=session();assert(vision.apply(state,9,log));run(state,5)
+    local bodies={}
+    for _=1,27 do
+        local body,source,entry=addActor(state,{slots=1})
+        entry.key=entry.actor:GetAddress();entry.name=entry.actor:GetFName();entry.mesh=body
+        local root=object({owner=entry.actor});entry.actor.RootComponent=root;body.parent=root
+        function root:GetOwner()return self.owner end
+        function root:GetWorld()return world end
+        local children={}
+        for i=1,100 do
+            local child=object({owner=entry.actor,parent=root})
+            function child:GetOwner()return self.owner end
+            function child:GetWorld()return world end
+            function child:GetNumChildrenComponents()return 0 end
+            children[i]=child
+        end
+        function root:GetNumChildrenComponents()return #children end
+        function root:GetChildComponent(i)return children[i+1]end
+        local row={body=body,source=source,entry=entry,root=root}
+        function entry.actor:K2_GetComponentsByClass()return row.waist and {body,row.waist}or {body}end
+        function entry.actor:GetAttachedActors()return {}end
+        bodies[#bodies+1]=row
+    end
+    vision.WORK_STEPS=defaultWorkSteps.steps;vision.ARRAY_QUERIES=defaultWorkSteps.arrays
+    local g=state.vision;local primaryDone
+    for frame=1,300 do
+        vision.update(state,frame/24.4)
+        local all=true
+        for _,row in ipairs(bodies)do if row.body.slots[0]~=g.material then all=false end end
+        if all and g.initialScans==0 then primaryDone=frame;break end
+    end
+    assert(primaryDone and g.pendingScans>=27 and #(g.primaryWork or {})==0,
+        'all27primary bodies must release the initial barrier while dense background scans remain')
+    local outfit=object({BlendMode=0});bodies[1].body.slots[0]=outfit
+    local waist,waistSource=addActor(state,{slots=2,type=3,actor=bodies[1].entry.actor})
+    table.remove(state.worldExperiments.entries);waist.parent=bodies[1].root;bodies[1].waist=waist
+    local repairedAt
+    for frame=1,150 do
+        vision.update(state,(primaryDone+frame)/24.4)
+        assert(g.workSteps<=defaultWorkSteps.steps and g.arrayQueries<=defaultWorkSteps.arrays,
+            'body revisits and attachment fairness retain the shipping phase and query caps')
+        assert(g.pendingScans>=0 and g.pendingScans<=vision.MAX_WORK_SCANS
+            and g.initialScans>=0 and g.initialScans<=g.pendingScans)
+        local queuedScans={};local pendingBodies,pendingBackgrounds={},{}
+        for _,queue in ipairs({g.primaryWork or {},g.backgroundWork or {}})do
+            for _,head in ipairs(queue)do
+                local job=head
+                while job do
+                    if job.kind=='scan'then
+                        assert(not queuedScans[job],'a scan has only one queued continuation chain')
+                        queuedScans[job]=true
+                        local tokens=job.priority and pendingBodies or pendingBackgrounds
+                        assert(not tokens[job.tracked],'one generation cannot retain duplicate body/background scans')
+                        tokens[job.tracked]=job
+                        assert((job.priority and job.tracked.pending or job.tracked.backgroundPending)==job,
+                            'queued continuation must retain its own exact generation token')
+                    end
+                    job=job.parent
+                end
+            end
+        end
+        local scanCount=0;for _ in pairs(queuedScans)do scanCount=scanCount+1 end
+        assert(scanCount==g.pendingScans and #(g.primaryWork or {})+#(g.backgroundWork or {})<=vision.MAX_WORK_SCANS+vision.MAX_MESHES,
+            'scan accounting excludes separate bounded standalone mesh audit/restore chains')
+        if bodies[1].body.slots[0]==g.material and waist.slots[0]==g.material and waist.slots[1]==g.material then
+            repairedAt=frame;break
+        end
+    end
+    assert(repairedAt,'outfit repairs and a late waist must heat within150updates despite27dense background trees')
+    assert(g.pendingScans>0,'the regression must repair the body before attachment traversal drains')
+    vision.restore(state)
+    assert(bodies[1].body.slots[0]==outfit,'restoration must retain the latest real outfit')
+    for i=2,#bodies do assert(bodies[i].body.slots[0]==bodies[i].source[0])end
+    for slot,source in pairs(waistSource)do assert(waist.slots[slot]==source)end
+    assert(#post.WeightedBlendables.Array==1)
+    vision.WORK_STEPS,vision.ARRAY_QUERIES,vision.clock=priorSteps,priorArrays,priorClock
+    print(string.format('Vision dense background revisit fixture:27NPCs/2700scene children; outfit and late waist repaired after%dupdates before background completion',repairedAt))
+end)()
+
+;(function()
+    local priorSteps,priorArrays=vision.WORK_STEPS,vision.ARRAY_QUERIES
+    vision.WORK_STEPS=0
+    local state,post=session();assert(vision.apply(state,9,log));run(state,5)
+    local body,source,entry=addActor(state,{slots=1})
+    entry.key=entry.actor:GetAddress();entry.name=entry.actor:GetFName();entry.mesh=body
+    function entry.actor:K2_GetComponentsByClass()return {body}end
+    function entry.actor:GetAttachedActors()return {}end
+    function body:GetNumChildrenComponents()return 0 end
+    vision.WORK_STEPS=1;vision.ARRAY_QUERIES=1
+    local g=state.vision;local tracked,background,readyAt
+    for frame=1,300 do
+        vision.update(state,frame/35)
+        tracked=g.actors[entry.key];background=tracked and tracked.backgroundPending
+        if background and background.stage=='tree'and not background.components[background.componentIndex]then
+            readyAt=frame;break
+        end
+    end
+    assert(readyAt and not tracked.pending,'fixture must stop immediately before an old background scan completes')
+    tracked.nextScan=0;g.workTurn=0
+    vision.update(state,20)
+    local bodyJob=tracked.pending
+    assert(bodyJob and bodyJob~=background and g.pendingScans==2,
+        'the same generation must permit one new primary body token beside its existing background token')
+    local finished
+    for frame=1,64 do
+        -- A standalone mesh audit may already share this lower queue. Rotate
+        -- only that fair lane until the old attachment continuation finishes.
+        g.workTurn=3;vision.update(state,20+frame/100)
+        if not tracked.backgroundPending then finished=true;break end
+    end
+    assert(finished and tracked.pending==bodyJob and bodyJob.counted and g.pendingScans==1,
+        'old background completion cannot clear a newer body token or double-decrement scan accounting')
+    vision.restore(state)
+    assert(body.slots[0]==source[0]and #post.WeightedBlendables.Array==1)
+    vision.WORK_STEPS,vision.ARRAY_QUERIES=priorSteps,priorArrays
+end)()
+print('PASS body/background generation tokens permit bounded body refreshes, fair attachment progress, exact accounting and outfit restoration without waiting for dense trees')

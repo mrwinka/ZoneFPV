@@ -1,10 +1,10 @@
-# ZoneFPV 0.3.0 RC2 — installation and troubleshooting / Установка
+# ZoneFPV 0.3.0 RC3 — installation and troubleshooting / Установка
 
 ## English
 
-1. Install a UE4SS runtime compatible with your exact S.T.A.L.K.E.R. 2 update. See [dependencies](DEPENDENCIES.md) and [UE4SS releases](https://github.com/UE4SS-RE/RE-UE4SS/releases). Keep the runtime's required settings; EngineTick is supported.
-2. Download **ZoneFPV-0.3.0-RC2.zip** from [Nexus](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799) or [GitHub Releases](https://github.com/mrwinka/ZoneFPV/releases). Choose the attached installer, not GitHub's automatic Source code archive.
-3. Close the game, extract the complete ZIP into a writable folder and run **Setup.cmd**. If prompted, select the installation folder containing `Stalker2`. Lua, EXE, DLL and PAK must be updated together. Restart the game after installation.
+1. Install a UE4SS runtime compatible with your exact S.T.A.L.K.E.R. 2 update. See [dependencies](DEPENDENCIES.md) and [UE4SS releases](https://github.com/UE4SS-RE/RE-UE4SS/releases). The current RC3 requires the `EGameThreadMethod.EngineTick` API and an enabled EngineTick hook; the installer preserves other runtime settings.
+2. Download **ZoneFPV-0.3.0-RC3.zip** from [Nexus](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799) or [GitHub Releases](https://github.com/mrwinka/ZoneFPV/releases). Choose the attached installer, not GitHub's automatic Source code archive.
+3. Close the game, extract the complete ZIP into a writable folder and run **Setup.cmd**. If prompted, select the installation folder containing `Stalker2`. The complete archive includes `Release-Payload.json`, the matching EXE/two DLLs, armament PAK and the thermal `.pak`/`.ucas`/`.utoc` set. Setup checks every declared payload hash before changing game files; update the entire archive together. Restart the game after installation.
 4. Connect a transmitter in **USB Joystick/HID** mode or a gamepad. Launch the game and load a save. The input helper starts automatically.
 5. Open **PDA → ZoneFPV** or **F6 → Settings → Controller**. Select the device, check four-axis directions and calibrate if needed. Settings and calibration work inside the PDA; a separate F6 window is not required.
 6. In **Settings → Buttons**, capture the keyboard/mouse/controller button or CH you want for each action. Toggle and Hold are available. Defaults: **F6 settings, F8 enter/leave FPV, F9 return to launch**.
@@ -37,13 +37,13 @@ The optional global object limit is in **Settings → General**: `gc.MaxObjectsI
 - **Regional CNPP black effect or quest weather:** these remain separate limitations; the RC2 kamikaze feedback fix does not claim to remove regional effects.
 - **Lost menu binding:** with the game closed, remove only `bindings.txt` from the installed ZoneFPV folder to restore F6/F8/F9.
 
-For bug reports, include game/UE4SS/ZoneFPV versions, controller/interface, main/alternative and Acro/Angle/3D, loading multiplier, other mods, reproduction steps and relevant logs/video. RC2 remains a release candidate.
+For bug reports, include game/UE4SS/ZoneFPV versions, controller/interface, main/alternative and Acro/Angle/3D, loading multiplier, other mods, reproduction steps and relevant logs/video. RC3 remains a prerelease / release candidate.
 
 ## Русский
 
-1. Отдельно установите UE4SS для вашей версии S.T.A.L.K.E.R. 2. Ссылки — [DEPENDENCIES.md](DEPENDENCIES.md). Сохраните настройки, требуемые UE4SS; EngineTick поддерживается.
-2. Скачайте **ZoneFPV-0.3.0-RC2.zip** с [Nexus](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799) или из [выпусков GitHub](https://github.com/mrwinka/ZoneFPV/releases). Нужен приложенный установщик, а не автоматический Source code.
-3. Закройте игру, полностью распакуйте ZIP в доступную для записи папку и запустите **Setup.cmd**. Выберите папку, содержащую `Stalker2`, если нужно. Lua, EXE, DLL и PAK обновляются вместе. После установки запустите игру заново.
+1. Отдельно установите UE4SS для вашей версии S.T.A.L.K.E.R. 2. Ссылки — [DEPENDENCIES.md](DEPENDENCIES.md). Текущий RC3 требует API `EGameThreadMethod.EngineTick` и включённого хука EngineTick; остальные настройки runtime установщик сохраняет.
+2. Скачайте **ZoneFPV-0.3.0-RC3.zip** с [Nexus](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799) или из [выпусков GitHub](https://github.com/mrwinka/ZoneFPV/releases). Нужен приложенный установщик, а не автоматический Source code.
+3. Закройте игру, полностью распакуйте ZIP в доступную для записи папку и запустите **Setup.cmd**. Выберите папку, содержащую `Stalker2`, если нужно. В полном архиве должны быть `Release-Payload.json`, соответствующие EXE/две DLL, PAK оснащения и набор тепловизора `.pak`/`.ucas`/`.utoc`. Setup проверяет хеш каждого файла манифеста до изменения игры; обновляйте весь комплект вместе. После установки запустите игру заново.
 4. Подключите пульт в **USB Joystick/HID** или геймпад, запустите игру и загрузите сохранение. Программа ввода запускается автоматически.
 5. Откройте **КПК → ZoneFPV** или **F6 → «Настройки → Пульт»**. Выберите устройство, проверьте четыре оси и при необходимости выполните калибровку. Всё работает прямо внутри КПК, отдельное окно F6 не требуется.
 6. В **«Настройки → Кнопки»** нажмите назначение, затем нужную клавишу, кнопку мыши/пульта или CH. Доступны переключение и удержание. По умолчанию: **F6 — настройки, F8 — вход/выход из FPV, F9 — возврат к старту**.
@@ -76,4 +76,4 @@ For bug reports, include game/UE4SS/ZoneFPV versions, controller/interface, main
 - **Чёрный эффект у ЧАЭС/квестовая погода:** отдельные известные ограничения; исправление взрыва камикадзе не заявляется как их устранение.
 - **Потеря кнопки меню:** при закрытой игре удалите только `bindings.txt` из папки ZoneFPV для возврата F6/F8/F9.
 
-Для отчёта укажите версии игры/UE4SS/ZoneFPV, устройство/интерфейс, основной/альтернативный и Acro/Angle/3D, подгрузку, другие моды, шаги воспроизведения и журналы/видео. RC2 остаётся кандидатом в релиз.
+Для отчёта укажите версии игры/UE4SS/ZoneFPV, устройство/интерфейс, основной/альтернативный и Acro/Angle/3D, подгрузку, другие моды, шаги воспроизведения и журналы/видео. RC3 остаётся предварительным выпуском / кандидатом в релиз.

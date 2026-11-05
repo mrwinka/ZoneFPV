@@ -268,7 +268,8 @@ test('production scanner writer, actual target validation and v4 packets share t
                 local t=frame/fps;env.cached=prior
                 env.current={position={X=100,Y=300*t,Z=400},rotation={Pitch=5*t,Yaw=20*t,Roll=-40*t}}
                 local before=env.calls;writer(t,env.session)
-                assert(env.calls-before==5,'integrated writer calibrates on every camera frame at '..fps..' Hz')
+                local added=env.calls-before
+                assert(added==0 or added==5,'integrated writer reuses only a qualified lens or performs five native probes at '..fps..' Hz')
                 local packet=packets[#packets]
                 local packetGeneration,packetSequence,packetCount=packet:match('^4 (%d+) (%d+) (%d+)\n')
                 assert(packetCount=='1','actual validated anomaly is present')

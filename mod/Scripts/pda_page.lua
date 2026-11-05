@@ -1,5 +1,6 @@
--- A blank native PageViewBase participates in the real PDA page lifecycle.
--- BookViewBase rejects ordinary panels, even when they are Switcher children.
+-- PDAView's native page selector casts EVERY Switcher child to PDAPage and
+-- immediately reads its page ID. A plain PageViewBase crashes that selector.
+-- Use an initialized blank PDAPage with the live, reserved GetCount ID.
 local M={}
 local owned=setmetatable({}, {__mode='k'})
 function M.forget(view)
@@ -43,13 +44,13 @@ local function children(container)
 end
 local function exactBase(class)
     if not valid(class)or call(class,'IsAnyClass')~=true then return false end
-    if call(call(class,'GetFName'),'ToString')~='PageViewBase'then return false end
+    if call(call(class,'GetFName'),'ToString')~='PDAPage'then return false end
     local full=call(class,'GetFullName')
-    return type(full)~='string'or full:match('/Script/Stalker2[%.:]PageViewBase$')~=nil
+    return type(full)=='string'and full:match('/Script/Stalker2[%.:]PDAPage$')~=nil
 end
 local function pageBase(siblings)
     if type(StaticFindObject)=='function'then
-        for _,path in ipairs({'/Script/Stalker2.PageViewBase','/Script/Stalker2:PageViewBase'})do
+        for _,path in ipairs({'/Script/Stalker2.PDAPage','/Script/Stalker2:PDAPage'})do
             local ok,class=pcall(StaticFindObject,path)
             if ok and exactBase(class)then return class end
         end
@@ -64,6 +65,78 @@ local function pageBase(siblings)
             class=call(class,'GetSuperStruct')
         end
     end
+end
+local function reservedPageID(siblings)
+    local enum
+    if type(StaticFindObject)=='function'then
+        for _,path in ipairs({'/Script/Stalker2.EPDAPageType','/Script/Stalker2:EPDAPageType'})do
+            local ok,value=pcall(StaticFindObject,path)
+            if ok and valid(value)then enum=value;break end
+        end
+    end
+    assert(enum,'Live EPDAPageType unavailable')
+    local entries,diagnostics={},{}
+    local function collect(name,value)
+        -- FName spelling is case-insensitive in Unreal. Keep the callback
+        -- scalar-only: validate after returning through UE4SS, not inside it.
+        local full=call(name,'ToString')
+        if type(full)=='string'and full:lower()~='none'then
+            entries[#entries+1]={name=full,value=value}
+        end
+    end
+    -- GetNameByValue is a bounded native lookup and does not call back into
+    -- Lua. Stop at the live sentinel; ordinary shipping books need 8 reads.
+    local directOK,directError=pcall(function()
+        for value=0,63 do
+            local name=enum:GetNameByValue(value)
+            collect(name,value)
+            local full=call(name,'ToString')
+            if type(full)=='string'and full:lower():match('([^:]+)$')=='getcount'then return end
+        end
+    end)
+    local hasCount=false
+    for _,entry in ipairs(entries)do
+        if entry.name:lower():match('([^:]+)$')=='getcount'then hasCount=true end
+    end
+    local iterationOK,iterationError=true,nil
+    if not directOK or not hasCount then
+        entries={}
+        iterationOK,iterationError=pcall(function()
+            local n=0
+            enum:ForEachName(function(name,value)
+                n=n+1;collect(name,value)
+                if n>=64 then return true end
+            end)
+        end)
+    end
+    local values,count,seen={},nil,{}
+    local malformed=false
+    for _,entry in ipairs(entries)do
+        local spelling=entry.name:lower()
+        local prefix,short=spelling:match('^(.-)::([^:]+)$')
+        if not short then short=spelling:match('^[%w_]+$')end
+        local value=entry.value
+        if #diagnostics<12 then diagnostics[#diagnostics+1]=entry.name..'='..tostring(value)end
+        if not short or prefix and prefix~='epdapagetype'or type(value)~='number'or value~=value or value%1~=0 or value<0 or value>255 or seen[short]~=nil then
+            malformed=true
+        else
+            seen[short]=value
+            if short=='getcount'then count=value
+            elseif not short:match('_max$')then values[#values+1]=value end
+        end
+    end
+    local reason=iterationError or (not directOK and directError)or (malformed and 'invalid/duplicate entry')or 'missing required names'
+    assert(iterationOK and not malformed and count and count>0 and count<64 and seen.map~=nil and seen.upgrades~=nil,
+        'Live EPDAPageType unavailable: '..tostring(reason):sub(1,240)..'; observed '..table.concat(diagnostics,', '))
+    for _,value in ipairs(values)do
+        assert(value<count,'Live GetCount collides with a native PDA page ID')
+    end
+    for _,page in ipairs(siblings)do
+        local id=read(page,'PDAPage')
+        assert(type(id)=='number'and id%1==0 and id>=0 and id<count,
+            'Native PDA page ID unavailable or reserved ID already in use')
+    end
+    return count
 end
 function M.new(view,controller,index,library)
     local previous=owned[view]
@@ -80,7 +153,13 @@ function M.new(view,controller,index,library)
         -- fill gaps with fabricated pages or silently select another section.
         assert(#siblings==index,'Native PDA navigation/page indices do not align')
         local class=pageBase(siblings)
-        assert(class,'Exact native PageViewBase class unavailable')
+        assert(class,'Exact native PDAPage class unavailable')
+        -- Resolve before Create: never allocate a default-Map duplicate when
+        -- the live enum or its reserved sentinel cannot be established.
+        local pageID=reservedPageID(siblings)
+        -- PDAView dispatches built-in pages by Switcher index as well as ID.
+        -- A shortened native book must not turn our page into Map/Upgrades.
+        assert(index>=pageID,'Native PDA book has fewer pages than live GetCount')
         if type(library)~='function'then
             local src=debug.getinfo(1,'S').source
             local here=src:sub(1,1)=='@'and src:sub(2):match('^(.*[\\/])')or ''
@@ -94,13 +173,15 @@ function M.new(view,controller,index,library)
         for _,page in ipairs(siblings)do
             if same(widget,page)then nativeWidget=true;error('Create returned a native PDA page')end
         end
-        assert(same(call(widget,'GetClass'),class),'Create did not return the exact blank PageViewBase class')
+        assert(same(call(widget,'GetClass'),class),'Create did not return the exact blank PDAPage class')
         local tree=read(widget,'WidgetTree')
         assert(valid(tree)and not same(tree,read(view,'WidgetTree')),'Native PDA page has no private initialized WidgetTree')
         assert(not valid(read(tree,'RootWidget')),'Blank native PDA page unexpectedly has existing content')
         widget.bShouldBindWidgetInputs=false
         widget.bShoudIgnoreInputOnPouse=false
-        local host={widget=widget,tree=tree,index=index,switcher=switcher}
+        widget.PDAPage=pageID
+        assert(read(widget,'PDAPage')==pageID,'Native PDAPage reserved ID assignment failed')
+        local host={widget=widget,tree=tree,index=index,switcher=switcher,pageID=pageID}
         function host:attach(root)
             if self.destroyed or self.failure then return false,self.failure or 'ZoneFPV page destroyed' end
             if self.attached then return same(read(self.tree,'RootWidget'),root),'ZoneFPV page already attached' end
@@ -110,11 +191,16 @@ function M.new(view,controller,index,library)
                 local now=children(self.switcher)
                 assert(#now==self.index,'Native PDA page insertion index changed')
                 for i,page in ipairs(siblings)do assert(same(now[i],page),'Native PDA page order changed')end
+                assert(reservedPageID(now)==self.pageID and self.index>=self.pageID and read(self.widget,'PDAPage')==self.pageID,
+                    'Live PDA page IDs changed before insertion')
                 assert(not valid(read(self.tree,'RootWidget')),'ZoneFPV page already has a root')
                 self.tree.RootWidget=root
                 assert(same(read(self.tree,'RootWidget'),root),'ZoneFPV page root assignment failed')
-                self.widget:SetIsEnabled(true)
-                self.widget:SetVisibility(0)
+                -- Native dialog setup may have restricted every existing
+                -- page before this late insertion. Start inert; the menu
+                -- enables only its own page after reading the current mode.
+                self.widget:SetIsEnabled(false)
+                self.widget:SetVisibility(2)
                 local slot=self.switcher:AddChild(self.widget)
                 assert(valid(slot),'Could not parent ZoneFPV page in native Switcher')
                 call(slot,'SetHorizontalAlignment',0)
@@ -127,6 +213,17 @@ function M.new(view,controller,index,library)
             self.failure=tostring(err)
             if valid(self.widget)then call(self.widget,'RemoveFromParent')end
             return false,self.failure
+        end
+        function host:setAvailable(value)
+            if self.destroyed or self.failure then return false,'ZoneFPV page unavailable' end
+            value=value==true
+            local success,err=pcall(function()
+                assert(valid(self.widget),'Owned PDA page invalid')
+                self.widget:SetIsEnabled(value)
+                self.widget:SetVisibility(value and 0 or 2)
+            end)
+            if success then self.available=value end
+            return success,err
         end
         function host:abandon()
             -- The native owner was replaced/recycled. Drop authority without

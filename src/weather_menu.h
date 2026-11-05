@@ -4,8 +4,12 @@
 #include <atomic>
 #include <deque>
 #include <commctrl.h>
+#include <commdlg.h>
+#include "aircraft_profile.h"
 #include "action_bindings.h"
+#include "world_distance_status.h"
 #pragma comment(lib,"comctl32.lib")
+#pragma comment(lib,"comdlg32.lib")
 #define SetWindowTextW language::set
 #define SendMessageW language::message
 namespace weatherMenu {
@@ -41,7 +45,11 @@ inline bool activateWindow(HWND target,HWND focus=nullptr,HWND expectedForegroun
     return GetForegroundWindow()==target;
 }
 inline HWND hours=nullptr,minutes=nullptr,weather=nullptr,status=nullptr,previousWindow=nullptr,volume=nullptr;
-inline HWND speed=nullptr,tilt=nullptr,analog=nullptr,distanceBox=nullptr,objectLimitBox=nullptr,objectLimitStatus=nullptr;
+inline HWND soundProfileBox=nullptr;
+inline HWND speed=nullptr,tilt=nullptr,analog=nullptr,distanceBox=nullptr,distanceStatus=nullptr,objectLimitBox=nullptr,objectLimitStatus=nullptr;
+inline worldDistanceStatus::Reader distanceReader;
+inline ULONGLONG nextDistanceRefresh=0;
+inline std::wstring distanceStatusText;
 inline HWND modeBox=nullptr,styleBox=nullptr,themeBox=nullptr,warning=nullptr;
 inline HWND bindingButtons[action_bindings::actionCount]{},clearBindingButtons[action_bindings::actionCount]{},captureCancel=nullptr;
 inline action_bindings::Bindings bindingCodes=action_bindings::defaults();
@@ -56,7 +64,7 @@ inline void setStatus(const wchar_t* text){statusText=language::tr(text?text:L""
 inline bool capturing(){return captureRow>=0;}
 inline int bindingPage(int){return 9;}
 inline void cancelBindingCapture(const wchar_t* message=nullptr);
-inline HWND signalBox=nullptr,signalRange=nullptr,signalMultiplierBox=nullptr,impactMultiplierBox=nullptr;
+inline HWND signalBox=nullptr,signalRange=nullptr,signalMultiplierBox=nullptr,impactMultiplierBox=nullptr,anomalyDamageMultiplierBox=nullptr;
 inline HWND artifactRange=nullptr,flashlightPermission=nullptr,cameraDownPermission=nullptr;
 inline HWND batteryEnabled=nullptr,batteryCapacity=nullptr,batteryCells=nullptr;
 inline HWND weaponModeBox=nullptr,weaponPower=nullptr,grenadeTypeBox=nullptr,grenadeCharges=nullptr,weaponImpact=nullptr;
@@ -67,10 +75,10 @@ inline int lastMenuMode=0;
 inline HWND noiseStyleBox=nullptr,anomalyStyleBox=nullptr,visionModeBox=nullptr,experimentFlags[8]{},pageTitle=nullptr,pageIntro=nullptr;
 inline HWND navigation[5]{};
 inline const wchar_t* groupNames[]={L"Полёт",L"Изображение",L"Оснащение",L"Мир и связь",L"Настройки"};
-inline const int groupSections[5][3]={{0,-1,-1},{2,3,-1},{8,6,7},{4,5,-1},{10,1,9}};
+inline const int groupSections[5][4]={{0,12,-1,-1},{2,3,-1,-1},{8,6,7,-1},{4,13,5,14},{10,1,9,11}};
 inline int currentGroup=0;
 inline int groupOf(int page){for(int g=0;g<5;++g)for(const auto section:groupSections[g])if(section==page)return g;return 0;}
-inline const wchar_t* pageNames[]={L"Основное",L"Пульт",L"Камера",L"OSD",L"Мир",L"Связь",L"Сканер",L"Прочность",L"Боевой режим",L"Кнопки",L"Общие"};
+inline const wchar_t* pageNames[]={L"Основное",L"Пульт",L"Камера",L"OSD",L"Мир",L"Связь",L"Сканер",L"Прочность",L"Боевой режим",L"Кнопки",L"Общие",L"Rates",L"Сборка и профиль",L"Ветер",L"Каналы связи"};
 inline const wchar_t* pageIntros[]={
     L"Батарея LiPo: новый вход в FPV — полный заряд.\nВозврат к старту (F9) не заряжает батарею.",
     L"Выберите пульт, затем профиль или калибровку стиков.",
@@ -82,7 +90,11 @@ inline const wchar_t* pageIntros[]={
     L"Здоровье дрона, атаки врагов и урон от столкновений.",
     L"Выберите оснащение и порог удара камикадзе.",
     L"Нажмите назначение, затем нужную кнопку или переключатель.\nПереключение сохраняет состояние; удержание действует до отпускания.",
-    L"Язык, громкость и общие настройки."};
+    L"Язык, громкость и общие настройки.",
+    L"Кривая стик → deg/s; Legacy — прежний отклик.\nAcro / yaw; Angle 50°. Применение после сохранения.",
+    L"Полный профиль: масса, камера, батарея, геометрия и rates.\nФайл содержит только проверяемые числовые данные.",
+    L"Скорость, направление и порывы воздушного потока.",
+    L"Отдельные каналы управления и видео. Проверки потери сигнала скрыты в дополнительных параметрах."};
 inline bool advancedWorld=false,buildingAdvanced=false;
 inline std::vector<HWND> advancedControls;
 struct SliderSetting{HWND handle=nullptr,badge=nullptr;int id=0,minimum=0,maximum=500,scale=100;double value=0,committed=0;};
@@ -121,7 +133,7 @@ inline int layoutWidth=0,layoutHeight=0;
 inline LOGFONTW baseFont{};
 inline HFONT layoutFont=nullptr;
 inline int layoutFontHeight=0;
-inline bool startMaximized=false;
+inline bool startMaximized=false,hasShown=false;
 // Platform placement in production; UI regressions can construct the actual
 // first menu window offscreen without interrupting the user's foreground app.
 inline POINT initialPosition{CW_USEDEFAULT,CW_USEDEFAULT};
@@ -182,11 +194,12 @@ inline void resizeControls(HWND h){
         scaled(item.x,scaleX),scaled(item.y,scaleY),scaled(item.width,scaleX),scaled(item.height,scaleY),flags);
     RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
 }
+inline bool aircraftControlVisible(HWND child);
 inline void selectPage(int page){
     if(page!=currentPage)cancelBindingCapture();
-    currentPage=std::clamp(page,0,10);currentGroup=groupOf(currentPage);
+    currentPage=std::clamp(page,0,14);currentGroup=groupOf(currentPage);
     if(sectionBox){SendMessageW(sectionBox,CB_RESETCONTENT,0,0);for(const auto section:groupSections[currentGroup])if(section>=0){const auto i=SendMessageW(sectionBox,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(pageNames[section]));SendMessageW(sectionBox,CB_SETITEMDATA,i,section);if(section==currentPage)SendMessageW(sectionBox,CB_SETCURSEL,i,0);}}
-    for(const auto& item:pageControls)ShowWindow(item.first,item.second<0||item.second==currentPage?SW_SHOW:SW_HIDE);
+    for(const auto& item:pageControls)ShowWindow(item.first,(item.second<0||item.second==currentPage)&&aircraftControlVisible(item.first)?SW_SHOW:SW_HIDE);
     for(const auto child:advancedControls)ShowWindow(child,currentPage==4&&advancedWorld?SW_SHOW:SW_HIDE);
     if(captureCancel)ShowWindow(captureCancel,currentPage==9&&capturing()?SW_SHOW:SW_HIDE);
     refreshWeaponControls();
@@ -199,7 +212,14 @@ inline bool parseChoice(std::istream& f,int maximum,int& result){
     int parsed=0;for(const auto c:value){if(c<'0'||c>'9')return false;parsed=parsed*10+c-'0';}
     if(parsed>maximum)return false;result=parsed;return true;
 }
-inline bool parseVisionSettings(std::istream& f,int& result){return parseChoice(f,15,result);}
+inline constexpr int publicVisionIds[]={0,1,3,4,5,6,7,8,9,11,13,14};
+inline int normalizeVisionMode(int mode){return mode==2||mode==10||mode==12?1:mode==15?3:mode;}
+inline int visionChoiceIndex(int mode){
+    mode=normalizeVisionMode(mode);
+    for(int i=0;i<static_cast<int>(std::size(publicVisionIds));++i)if(publicVisionIds[i]==mode)return i;
+    return 0;
+}
+inline bool parseVisionSettings(std::istream& f,int& result){int value=0;if(!parseChoice(f,15,value))return false;result=normalizeVisionMode(value);return true;}
 inline bool parseFeatureSettings(std::istream& file,bool& flashlight,bool& down){
     std::string version,onLight,onDown,extra;if(!(file>>version>>onLight>>onDown)||version!="1"||(file>>extra)||(onLight!="0"&&onLight!="1")||(onDown!="0"&&onDown!="1"))return false;
     flashlight=onLight=="1";down=onDown=="1";return true;
@@ -293,7 +313,7 @@ inline SliderSetting* sliderSetting(HWND handle){for(auto& item:sliders)if(item.
 inline int grenadeChargesToThumb(int charges){return charges==0?21:std::clamp(charges,1,20);}
 inline int grenadeThumbToCharges(int thumb){const auto position=std::clamp(thumb,1,21);return position==21?0:position;}
 inline std::wstring sliderText(const SliderSetting& item){
-    if(item.id==122){const wchar_t* values[]={L"1×",L"1.25×",L"1.5×",L"2×",L"3×",L"4×",L"5×"};return values[std::clamp(static_cast<int>(item.value),0,6)];}
+    if(item.id==122){const wchar_t* values[]={L"1×",L"1.25×",L"1.5×",L"2×",L"3×",L"5×",L"10×"};return values[std::clamp(static_cast<int>(item.value),0,6)];}
     if(item.id==104)return std::to_wstring(static_cast<int>(std::lround(item.value*100)))+L"%";
     if(item.id==150)return std::to_wstring(static_cast<int>(item.value))+L"°";
     if(item.id==151){wchar_t meters[32]{};swprintf_s(meters,L"%.1f m",item.value);return meters;}
@@ -312,6 +332,60 @@ inline void setSliderValue(HWND handle,double value){
     }
 }
 inline double sliderValue(HWND handle){const auto item=sliderSetting(handle);return item?item->value:0;}
+inline std::wstring renderFactorText(int milli){
+    auto text=std::to_wstring(milli/1000);const auto remainder=milli%1000;
+    if(remainder){auto fraction=std::to_wstring(remainder+1000).substr(1);while(!fraction.empty()&&fraction.back()==L'0')fraction.pop_back();text+=L"."+fraction;}
+    return text+L"×";
+}
+inline std::wstring distanceFeedbackText(const worldDistanceStatus::Reader& reader,int selected){
+    const wchar_t* factors[]={L"1×",L"1.25×",L"1.5×",L"2×",L"3×",L"5×",L"10×"};
+    std::wstring text=language::tr(L"Выбрано: ");text+=factors[std::clamp(selected,0,6)];text+=L"\n";
+    if(!reader.available)return text+language::tr(L"Нет свежих данных о дальности.");
+    const auto& value=reader.value;
+    if(!value.active)return text+language::tr(L"Настройка применяется во время FPV.");
+    if(value.selected!=selected)return text+language::tr(L"Ожидается применение выбранной настройки.");
+    const bool partial=value.grids<value.total&&(value.requested>0||value.restoring);
+    text+=language::tr(L"Дальность мира: ");text+=factors[partial?value.requested:value.effective];
+    text+=L" · ";text+=std::to_wstring(value.grids)+L"/"+std::to_wstring(value.total);text+=L"\n";
+    text+=language::tr(L"Ближние деревья: ");
+    if(value.treeKnown){text+=renderFactorText(value.treeMilli);if(value.treeClamped)text+=language::tr(L" (предел)");else if(value.treeState==2)text+=language::tr(L" (память)");}
+    else text+=language::tr(value.treeState==3?L"ожидается подтверждение":value.treeState==4?L"внешняя настройка":L"нет данных");
+    text+=L"\n";
+    text+=language::tr(L"Дальние деревья: ");
+    if(value.farKnown){text+=renderFactorText(value.farMilli);if(value.farClamped)text+=language::tr(L" (предел)");else if(value.farState==2)text+=language::tr(L" (память)");}
+    else text+=language::tr(value.farState==3?L"ожидается подтверждение":value.farState==4?L"внешняя настройка":L"нет данных");
+    text+=L"\n";
+    text+=language::tr(L"Загруженные объекты: ");
+    if(value.renderKnown){text+=renderFactorText(value.renderMilli);if(value.renderClamped)text+=language::tr(L" (предел)");else if(value.renderState==2)text+=language::tr(L" (память)");}
+    else text+=language::tr(value.renderState==3?L"ожидается подтверждение":value.renderState==4?L"внешняя настройка":L"нет данных");
+    if(value.restoring)text+=L"\n"+std::wstring(language::tr(L"Возвращается исходная дальность."));
+    else if(value.limited)text+=L"\n"+std::wstring(language::tr(L"Увеличение ограничено защитой памяти."));
+    else if(value.pending)text+=L"\n"+std::wstring(language::tr(L"Постепенная загрузка; дождитесь подтверждения."));
+    return text;
+}
+inline void refreshDistanceStatus(bool force=false){
+    if(!distanceStatus||(!force&&(currentPage!=4||!window||!IsWindowVisible(window))))return;
+    const auto now=GetTickCount64();if(!force&&now<nextDistanceRefresh)return;nextDistanceRefresh=now+250;
+    distanceReader.read(root/L"world-distance-status.txt",now);
+    const auto value=distanceFeedbackText(distanceReader,static_cast<int>(std::lround(sliderValue(distanceBox))));
+    if(value!=distanceStatusText){distanceStatusText=value;SetWindowTextW(distanceStatus,value.c_str());}
+}
+inline void moveSlider(HWND handle,UINT event);
+inline LRESULT CALLBACK tiltTrackbarProc(HWND h,UINT message,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+    if(message==WM_NCDESTROY){RemoveWindowSubclass(h,tiltTrackbarProc,id);return DefSubclassProc(h,message,wp,lp);}
+    if(message==WM_LBUTTONDOWN){
+        const POINT point{static_cast<short>(LOWORD(lp)),static_cast<short>(HIWORD(lp))};
+        RECT thumb{},channel{};SendMessageW(h,TBM_GETTHUMBRECT,0,reinterpret_cast<LPARAM>(&thumb));
+        if(!PtInRect(&thumb,point)){
+            SendMessageW(h,TBM_GETCHANNELRECT,0,reinterpret_cast<LPARAM>(&channel));
+            const auto low=SendMessageW(h,TBM_GETRANGEMIN,0,0),high=SendMessageW(h,TBM_GETRANGEMAX,0,0);
+            const auto fraction=std::clamp(static_cast<double>(point.x-channel.left)/std::max(1L,channel.right-channel.left-1),0.,1.);
+            SendMessageW(h,TBM_SETPOS,TRUE,low+static_cast<LPARAM>(std::lround(fraction*(high-low))));
+            SetFocus(h);moveSlider(h,TB_ENDTRACK);return 0;
+        }
+    }
+    return DefSubclassProc(h,message,wp,lp);
+}
 inline HWND slider(const wchar_t* caption,int y,int id,double value,int maximum=500,int scale=100,int minimum=0){
     control(L"STATIC",caption,0,178,y,405,22);
     const auto badge=control(L"STATIC",L"",SS_RIGHT,580,y,72,22);
@@ -336,10 +410,17 @@ inline void sendNext(){
     commands.pop_front();lastId=pending;nextCommandAttempt=0;
     setStatus(L"Ожидание игры...");
 }
+inline bool synchronizeAircraftCommand(const std::string& command);
 inline void send(const std::string& command){
+    if(!synchronizeAircraftCommand(command))return;
     // Reload notifications read the latest atomic preferences in the game.
     // Coalesce queued notifications instead of delivering stale snapshots.
     if((command=="bindingsreload 1"||command=="actionmodesreload 1"||command=="calibration 1")&&std::find(commands.begin(),commands.end(),command)!=commands.end())return;
+    // Only unsent consecutive camera/speed snapshots can supersede each other.
+    // Keep entered work and non-flight ordering barriers intact.
+    if(command.compare(0,7,"flight ")==0){
+        while(!commands.empty()&&commands.back().compare(0,7,"flight ")==0)commands.pop_back();
+    }
     commands.push_back(command);sendNext();
 }
 inline std::wstring bindingLabel(unsigned code){
@@ -632,6 +713,10 @@ inline bool applyAudio(int percent){
     if(percent<0||percent>100||!savePreference(L"audio-volume.txt",number(percent/100.)))return false;
     droneAudio::volume=static_cast<float>(percent/100.);setSliderValue(volume,percent/100.);return true;
 }
+inline bool applyAudioProfile(int value){
+    if(!droneAudio::validSoundProfile(value)||!savePreference(L"audio-profile.txt",std::to_string(value)))return false;
+    droneAudio::soundProfile=value;if(soundProfileBox)SendMessageW(soundProfileBox,CB_SETCURSEL,value,0);return true;
+}
 inline bool applyObjectLimit(int value,bool reset){
     const auto result=reset?objectLimit::reset(enginePath()):objectLimit::set(enginePath(),value);
     if(!result.ok){setStatus(L"Не удалось изменить Engine.ini. Подробности — в журнале программы ввода.");return false;}
@@ -652,6 +737,7 @@ inline void moveSlider(HWND handle,UINT event){
         send(std::string("signal ")+(SendMessageW(signalBox,BM_GETCHECK,0,0)==BST_CHECKED?"1 ":"0 ")+std::to_string(range)+" "+number(item->value));
     }else if(item->id==105||item->id==150){send("flight "+number(sliderValue(speed))+" "+std::to_string(static_cast<int>(sliderValue(tilt))));}
     else if(item->id==143)send("impact "+number(item->value));
+    else if(item->id==199)send("FPVAnomalyDamageMultiplier "+number(item->value));
     else if(item->id==151)send("collectrange "+number(item->value));
     else if(item->id==172||item->id==174||item->id==180)send(weaponCommand());
     else if(item->id==182||item->id==183)send(batteryCommand());
@@ -659,12 +745,14 @@ inline void moveSlider(HWND handle,UINT event){
     else if(item->id==104){if(!applyAudio(static_cast<int>(std::lround(item->value*100))))return;}
     item->committed=item->value;
 }
+#include "aircraft_ui.h"
 inline LRESULT CALLBACK proc(HWND h,UINT message,WPARAM wp,LPARAM lp){
+    if(message==WM_COMMAND&&LOWORD(wp)>=600&&LOWORD(wp)<=663&&aircraftCommand(LOWORD(wp),HIWORD(wp)))return 0;
     if(message==WM_ACTIVATE&&LOWORD(wp)==WA_INACTIVE){cancelBindingCapture(L"Назначение отменено. Прежняя кнопка сохранена.");releaseMenuCursor();}
     if(message==WM_ACTIVATE&&LOWORD(wp)!=WA_INACTIVE&&modalRequested)showMenuCursor();
     if(message==WM_SETCURSOR&&LOWORD(lp)==HTCLIENT&&modalRequested){showMenuCursor();return TRUE;}
     if(message==WM_HSCROLL&&lp){moveSlider(reinterpret_cast<HWND>(lp),LOWORD(wp));return 0;}
-    if(message==WM_DRAWITEM&&wp>=500&&wp<=504){
+    if(message==WM_DRAWITEM&&wp>=500&&wp<=505){
         const auto draw=reinterpret_cast<DRAWITEMSTRUCT*>(lp);const bool selected=static_cast<int>(wp)-500==currentGroup;
         const auto fill=CreateSolidBrush(selected?(uiTheme::dark?RGB(91,75,41):RGB(239,213,158)):uiTheme::background());
         FillRect(draw->hDC,&draw->rcItem,fill);DeleteObject(fill);
@@ -688,6 +776,7 @@ inline LRESULT CALLBACK proc(HWND h,UINT message,WPARAM wp,LPARAM lp){
     if(message==WM_SIZE){if(wp!=SIZE_MINIMIZED)resizeControls(h);return 0;}
     if(message==WM_EXITSIZEMOVE){saveWindowSize();return 0;}
     if(message==WM_NCDESTROY){
+        soundProfileBox=nullptr;
         controlLayouts.clear();pageControls.clear();advancedControls.clear();sliders.clear();layoutWidth=layoutHeight=layoutFontHeight=0;
         for(auto& button:bindingButtons)button=nullptr;for(auto& button:clearBindingButtons)button=nullptr;captureCancel=nullptr;sectionBox=nullptr;for(auto& box:actionModeBoxes)box=nullptr;menuHoldOwned=false;
         if(layoutFont){DeleteObject(layoutFont);layoutFont=nullptr;}
@@ -699,6 +788,8 @@ inline LRESULT CALLBACK proc(HWND h,UINT message,WPARAM wp,LPARAM lp){
     if(message==WM_COMMAND&&LOWORD(wp)>=500&&LOWORD(wp)<=504){selectPage(groupSections[LOWORD(wp)-500][0]);return 0;}
     if(message==WM_COMMAND&&HIWORD(wp)==CBN_SELCHANGE){
         const auto id=LOWORD(wp);
+        if(id==198){const auto choice=static_cast<int>(SendMessageW(soundProfileBox,CB_GETCURSEL,0,0));
+            if(!applyAudioProfile(choice))SendMessageW(soundProfileBox,CB_SETCURSEL,droneAudio::soundProfile.load(),0);return 0;}
         if(id==510){const auto i=SendMessageW(sectionBox,CB_GETCURSEL,0,0);if(i!=CB_ERR)selectPage(static_cast<int>(SendMessageW(sectionBox,CB_GETITEMDATA,i,0)));return 0;}
         if(id>=190&&id<=197){
             const auto value=SendMessageW(reinterpret_cast<HWND>(lp),CB_GETCURSEL,0,0);
@@ -706,7 +797,7 @@ inline LRESULT CALLBACK proc(HWND h,UINT message,WPARAM wp,LPARAM lp){
         }
         if(id==171||id==173){refreshWeaponControls();send(weaponCommand());return 0;}
         if(id==140){send(experimentCommand());return 0;}
-        if(id==146){const auto choice=SendMessageW(visionModeBox,CB_GETCURSEL,0,0);if(choice>=0&&choice<16)send("vision "+std::to_string(choice));return 0;}
+        if(id==146){const auto choice=SendMessageW(visionModeBox,CB_GETCURSEL,0,0);if(choice>=0&&choice<static_cast<LRESULT>(std::size(publicVisionIds)))send("vision "+std::to_string(publicVisionIds[choice]));return 0;}
         if(id==148){const auto choice=SendMessageW(anomalyStyleBox,CB_GETCURSEL,0,0);if(choice>=0&&choice<6)send("anomalystyle "+std::to_string(choice));return 0;}
         if(id==116){const auto choice=SendMessageW(modeBox,CB_GETCURSEL,0,0);if(choice>=0&&choice<3){const char* values[]={"acro","angle","3d"};send(std::string("mode ")+values[choice]);}return 0;}
         if(id==117){const auto choice=SendMessageW(styleBox,CB_GETCURSEL,0,0);if(choice>=0&&choice<5)send("style "+std::to_string(choice));return 0;}
@@ -729,8 +820,6 @@ inline LRESULT CALLBACK proc(HWND h,UINT message,WPARAM wp,LPARAM lp){
         if(LOWORD(wp)==168){cancelBindingCapture(L"Назначение отменено. Прежняя кнопка сохранена.");return 0;}
         if(LOWORD(wp)==149){advancedWorld=!advancedWorld;selectPage(currentPage);return 0;}
         if(LOWORD(wp)>=131&&LOWORD(wp)<=138){
-            if((LOWORD(wp)==135||LOWORD(wp)==137)&&SendMessageW(reinterpret_cast<HWND>(lp),BM_GETCHECK,0,0)==BST_CHECKED)
-                SendMessageW(experimentFlags[3],BM_SETCHECK,BST_CHECKED,0);
             send(experimentCommand());return 0;
         }
         if(LOWORD(wp)==126){
@@ -793,12 +882,13 @@ inline void create(){
     RECT client{};GetClientRect(window,&client);layoutWidth=client.right;layoutHeight=client.bottom;
     GetObjectW(GetStockObject(DEFAULT_GUI_FONT),sizeof(baseFont),&baseFont);
     controlLayouts.clear();pageControls.clear();advancedControls.clear();sliders.clear();weaponControls.clear();themeBox=nullptr;buildingAdvanced=false;
+    distanceReader={};nextDistanceRefresh=0;distanceStatusText.clear();distanceStatus=nullptr;
     buildingPage=-1;
     control(L"STATIC",L"ZoneFPV",0,22,26,130,26);
     control(L"STATIC",L"Настройки дрона",0,22,58,135,24);
     for(int i=0;i<5;++i)navigation[i]=control(L"BUTTON",groupNames[i],WS_TABSTOP,16,105+i*46,140,38,500+i);
-    control(L"STATIC",L"Раздел",0,16,345,140,22);
-    sectionBox=control(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,16,373,140,160,510);
+    control(L"STATIC",L"Раздел",0,16,391,140,22);
+    sectionBox=control(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,16,419,140,160,510);
     pageTitle=control(L"STATIC",L"",0,178,22,474,24);
     pageIntro=control(L"STATIC",L"",0,178,53,474,42);
     status=control(L"STATIC",L"Изменения применяются сразу. Ползунок — после отпускания.",0,178,571,474,40);
@@ -813,8 +903,8 @@ inline void create(){
     buildingPage=0;
     label(L"Режим полёта",104);modeBox=combo(132,116,{L"Acro",L"Angle",L"3D"});
     label(L"Angle выравнивает; Acro — свободное вращение; 3D — обратная тяга.\nСмена режима или батареи завершает полёт.",172,40);
-    speed=slider(L"Множитель скорости",220,105,2);
-    label(L"0 выключает моторы; 2× — обычная скорость.",280,22);
+    speed=slider(L"Множитель скорости",220,105,2,500,100,100);
+    label(L"От 1× до 5×; 2× — обычная скорость.",280,22);
     option(1,L"Альтернативный режим FPV",305);option(3,L"Пролёт сквозь стены",339);
     hotStart=control(L"BUTTON",L"Разрешить вход с поднятым газом",BS_AUTOCHECKBOX|WS_TABSTOP,178,373,474,30,114);
     batteryEnabled=control(L"BUTTON",L"Симуляция батареи",BS_AUTOCHECKBOX|WS_TABSTOP,178,407,474,30,181);
@@ -829,9 +919,9 @@ inline void create(){
     label(L"Профиль задаёт начальную раскладку. Если направления не совпадают, выполните калибровку. Ваш прежний профиль сохраняется в резервную копию.",401,78);
     calibrationButton=control(L"BUTTON",L"Калибровать оси",WS_TABSTOP,178,497,474,38,110);
     buildingPage=2;
-    tilt=slider(L"Наклон камеры",105,150,25,60,1);
+    tilt=slider(L"Наклон камеры",105,150,25,60,1);SetWindowSubclass(tilt,tiltTrackbarProc,1,0);
     label(L"Режим видения",182);
-    visionModeBox=combo(210,146,{L"Выключен",L"Starlight IR",L"NIR",L"White Hot",L"Black Hot",L"Rainbow",L"Ironbow",L"Lava",L"Graded Fire",L"Fusion",L"SWIR",L"Red Hot / High Contrast",L"IR LED",L"Arctic",L"Sepia",L"Green Hot"});
+    visionModeBox=combo(210,146,{L"Выключен",L"Ночное видение",L"White Hot",L"Black Hot",L"Rainbow",L"Ironbow",L"Lava",L"Graded Fire",L"Fusion",L"Red Hot / High Contrast",L"Arctic",L"Sepia"});
     label(L"Ночное видение усиливает свет; тепловизор выделяет живые цели.",252,40);
     label(L"Вид аналоговой камеры",302);styleBox=combo(330,117,{L"Выключен",L"Classic FPV",L"Clean analog",L"Monochrome",L"Worn VHS"});
     flashlightPermission=control(L"BUTTON",L"Разрешить фонарик дрона",BS_AUTOCHECKBOX|WS_TABSTOP,178,411,474,30,186);
@@ -855,15 +945,21 @@ inline void create(){
     for(auto text:{L"Ясно",L"Облачно",L"Туман",L"Небольшой дождь",L"Дождь",L"Гроза",L"Шторм"})SendMessageW(weather,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(text));SendMessageW(weather,CB_SETCURSEL,0,0);
     control(L"BUTTON",L"Установить погоду",WS_TABSTOP,426,205,226,30,102);
     option(0,L"Сильно замедлить мир в FPV",246);
-    distanceBox=slider(L"Дальность загрузки мира",292,122,0,6,1);
-    label(L"1× — исходная дальность. Большие значения повышают нагрузку.\nПосле выхода из FPV возвращается исходная дальность.",352,40);
+    distanceBox=slider(L"Дальность прорисовки",292,122,0,6,1);
+    label(L"Увеличивает дальность геометрии мира при доступной памяти.\nПосле FPV возвращается исходная дальность.",352,40);
+    distanceStatus=label(L"Нет свежих данных о дальности.",403,124);
     buildingPage=10;
     volume=slider(L"Громкость дрона",284,104,droneAudio::volume.load(),100,100);
+    label(L"Профиль звука дрона",340);
+    soundProfileBox=combo(366,198,{L"Стандартный",L"Лёгкий / высокие обороты",L"Тяжёлый / низкие обороты"});
+    SendMessageW(soundProfileBox,CB_SETCURSEL,droneAudio::soundProfile.load(),0);
     label(L"Лимит объектов всей игры",410);
     objectLimitBox=control(L"EDIT",L"",ES_NUMBER|ES_AUTOHSCROLL|WS_BORDER|WS_TABSTOP,178,446,142,28,125);SendMessageW(objectLimitBox,EM_SETLIMITTEXT,64,0);
     control(L"BUTTON",L"Сохранить лимит",WS_TABSTOP,332,444,170,32,123);control(L"BUTTON",L"По умолчанию",WS_TABSTOP,514,444,138,32,124);
     objectLimitStatus=label(L"",485,34);
     label(L"Лимит объектов всей игры. Изменение требует перезапуска; слишком низкий лимит может вызвать вылет.",525,34);
+    option(2,L"Неуязвимость персонажа",565);
+    label(L"Защищает игрока. Прочность дрона настраивается отдельно.",604,30);
     buildingPage=5;
     signalBox=control(L"BUTTON",L"Симуляция радиосигнала",BS_AUTOCHECKBOX|WS_TABSTOP,178,104,474,30,126);
     label(L"Дальность до потери сигнала, м (50–20000)",147);
@@ -881,12 +977,12 @@ inline void create(){
     artifactRange=slider(L"Расстояние для сбора артефакта",384,151,3,20,2,1);
     label(L"Детектор показывает артефакты в пределах 100 м.\nПодлетите на выбранное расстояние и нажмите кнопку сбора.\nСбор доступен в FPV с включённым детектором.",451,55);
     buildingPage=7;
-    flag(3,L"Прочность дрона: 100 HP и урон при столкновении",110);
+    flag(3,L"Прочность дрона: весь урон и 100 HP",110);
     flag(4,L"NPC и мутанты замечают и атакуют дрон",155);flag(6,L"Аномалии повреждают дрон",200);
     impactMultiplierBox=slider(L"Множитель урона от столкновений",263,143,2);
-    label(L"0 выключает урон от ударов; 2× — обычный урон.\nМягкие посадки безопасны; при 0 HP дрон падает.\nАтаки врагов и урон аномалий включают прочность автоматически.",331,82);
-    option(2,L"Неуязвимость персонажа",457);
-    label(L"Защищает игрока. Прочность дрона настраивается отдельно.",508,42);
+    label(L"Прочность выключена — весь урон дрону отключён.\nПри включённой прочности: 0 выключает урон от ударов; 2× — обычный урон.\nРеакция врагов и урон аномалий настраиваются отдельно.",331,82);
+    anomalyDamageMultiplierBox=slider(L"Множитель урона от аномалий",457,199,1);
+    label(L"1× — обычный урон; 0 выключает урон аномалий дрону.",523,35);
     buildingPage=8;
     label(L"Тип вооружения",104);weaponModeBox=combo(131,171,{L"Без вооружения",L"Камикадзе",L"Сброс гранат",L"Сброс + камикадзе"});
     const auto kamikazeFirst=pageControls.size();
@@ -912,7 +1008,7 @@ inline void create(){
         for(auto name:{L"Переключение",L"Удержание"})SendMessageW(actionModeBoxes[i],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
     }
     captureCancel=control(L"BUTTON",L"Отменить назначение",WS_TABSTOP,178,537,474,26,168);
-    refreshPreferences();selectPage(currentPage);uiTheme::apply(window);
+    createAircraftControls();refreshPreferences();selectPage(currentPage);uiTheme::apply(window);
     const auto dimensions=savedWindowSize(window);SetWindowPos(window,nullptr,0,0,dimensions.cx,dimensions.cy,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);resizeControls(window);
 }
 inline void refreshPreferences(){
@@ -927,7 +1023,8 @@ inline void refreshPreferences(){
     for(int i=0;i<4;++i){int on=0;std::ifstream f(root/(std::string(optionNames[i])+"-settings.txt"));f>>on;SendMessageW(worldOptions[i],BM_SETCHECK,on==1?BST_CHECKED:BST_UNCHECKED,0);}
     {int on=0;std::ifstream f(root/L"hotstart-settings.txt");f>>on;SendMessageW(hotStart,BM_SETCHECK,on==1?BST_CHECKED:BST_UNCHECKED,0);}
     const auto choice=[&](const wchar_t* name,HWND box,int maximum){int value=0;std::ifstream f(root/name);parseChoice(f,maximum,value);SendMessageW(box,CB_SETCURSEL,value,0);};
-    choice(L"vision-settings.txt",visionModeBox,15);choice(L"analog-style.txt",styleBox,4);
+    {int value=0;std::ifstream file(root/L"vision-settings.txt");parseVisionSettings(file,value);SendMessageW(visionModeBox,CB_SETCURSEL,visionChoiceIndex(value),0);}
+    choice(L"analog-style.txt",styleBox,4);
     {bool light=true,down=true;std::ifstream file(root/L"drone-features.txt");parseFeatureSettings(file,light,down);
         SendMessageW(flashlightPermission,BM_SETCHECK,light?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(cameraDownPermission,BM_SETCHECK,down?BST_CHECKED:BST_UNCHECKED,0);}
     {int value=0;std::ifstream f(root/L"world-distance.txt");parseChoice(f,6,value);setSliderValue(distanceBox,value);}
@@ -940,6 +1037,9 @@ inline void refreshPreferences(){
         setSliderValue(signalMultiplierBox,multiplier);}
     {std::string value;double multiplier=2;std::ifstream f(root/L"impact-settings.txt");if(f>>value)parseImpactMultiplier(std::wstring(value.begin(),value.end()),multiplier);
         setSliderValue(impactMultiplierBox,multiplier);}
+    {std::string value,extra;double multiplier=1;std::ifstream f(root/L"anomaly-damage-settings.txt");double parsed=1;
+        if((f>>value)&&!(f>>extra)&&parseImpactMultiplier(std::wstring(value.begin(),value.end()),parsed))multiplier=parsed;
+        setSliderValue(anomalyDamageMultiplierBox,multiplier);}
     {double value=3;std::ifstream f(root/L"artifact-settings.txt");parseArtifactRange(f,value);setSliderValue(artifactRange,value);}
     {WeaponSettings value;std::ifstream f(root/L"weapon-settings.txt");parseWeaponSettings(f,value);
         SendMessageW(weaponModeBox,CB_SETCURSEL,value.mode,0);setSliderValue(weaponPower,value.power);
@@ -947,14 +1047,16 @@ inline void refreshPreferences(){
     {const auto modes=action_bindings::loadModes(root).values();for(size_t i=0;i<modes.size();++i)SendMessageW(actionModeBoxes[i],CB_SETCURSEL,modes[i],0);}
     {double value=1;std::ifstream f(root/L"audio-volume.txt");if(f>>value){value=std::clamp(value,0.0,1.0);droneAudio::volume=static_cast<float>(value);}
         setSliderValue(volume,droneAudio::volume.load());}
+    {std::ifstream f(root/L"audio-profile.txt");droneAudio::soundProfile=droneAudio::loadSoundProfile(f);
+        SendMessageW(soundProfileBox,CB_SETCURSEL,droneAudio::soundProfile.load(),0);}
     getCurrentBindings();refreshBindingLabels();
-    refreshObjectLimit();refreshDevices();
+    refreshObjectLimit();refreshDevices();refreshAircraftPreferences();
 }
 inline void show(bool activate){
     if(activate&&GetForegroundWindow()!=window)previousWindow=GetForegroundWindow();
     modalRequested=true;notifyModal();
-    const bool first=!window;create();if(!window){modalRequested=false;notifyModal();return;}refreshPreferences();
-    ShowWindow(window,activate?(first&&startMaximized?SW_SHOWMAXIMIZED:SW_SHOW):SW_SHOWNOACTIVATE);
+    const bool first=!hasShown;create();if(!window){modalRequested=false;notifyModal();return;}refreshPreferences();
+    ShowWindow(window,activate?(first&&startMaximized?SW_SHOWMAXIMIZED:SW_SHOW):SW_SHOWNOACTIVATE);hasShown=true;
     if(activate){activateWindow(window,navigation[currentGroup]);showMenuCursor();}
 }
 inline bool dispatchMenuAction(bool edge,unsigned binding,bool ownMenu,bool activate=true){
@@ -1023,10 +1125,11 @@ inline void pump(bool gameFocus,const action_bindings::Sample* supplied=nullptr,
         else pollBindingCapture(captureInput(action_bindings::sampleHardware()),GetTickCount64(),focused());
     }
     if(!headlessCalibration)tickCalibration(GetTickCount64());
+    refreshDistanceStatus();
     currentInput=nullptr;
     if(pending){
         std::ifstream in(root/L"environment-response.txt");ULONGLONG id=0;std::string result,code;in>>id>>result>>code;
-        if(id==pending){
+        if(id==pending&&(result=="sent"||result=="error")){
             const wchar_t* text=result=="sent"?L"Команда передана игре.":L"Не применено. Подробности в UE4SS.log.";
             if(code=="fpv_required")text=L"Сбор доступен во время полёта FPV.";
             else if(code=="detector_required")text=L"Включите детектор артефактов.";
@@ -1037,7 +1140,9 @@ inline void pump(bool gameFocus,const action_bindings::Sample* supplied=nullptr,
             else if(code=="artifact_collecting")text=L"Артефакт собирается. Дождитесь завершения.";
             setStatus(text);pending=0;
         }
-        else if(GetTickCount64()-sentAt>4000){setStatus(L"Нет ответа мода. Перезапустите игру.");pending=0;}
+        // A slow game callback is not an acknowledgement. Keep the exact
+        // entered request until its reply arrives; advancing here can replace
+        // an unread setting, or replay a one-shot command with a new ID.
     }
     sendNext();
 }

@@ -4,12 +4,12 @@ local s={cfg={flight_mode='acro',speed_preset=5,camera_tilt=60},options={alterna
     radio={enabled=true,range=20000,attenuation=5},vision=15,anomalyStyle=5,impact=5,distance=6,collectRange=10,
     armament={mode=3,power=1.25,grenade=1,charges=0}}
 local pages=M.sections(s)
-local pageNames={'Основное','Пульт','Камера','OSD','Мир','Связь','Сканер','Прочность','Боевой режим','Кнопки','Общие'}
+local pageNames={'Основное','Пульт','Камера','OSD','Мир','Связь','Сканер','Прочность','Боевой режим','Кнопки','Общие','Рейты','Сборка дрона','Ветер','Каналы связи'}
 assert(#pages==#pageNames)
 local rows,location={},{}
 for i,p in ipairs(pages)do
     assert(p.label==pageNames[i] and p.description~='')
-    assert(#p.rows<=16)
+    assert(#p.rows<=(i<=11 and 16 or 45))
     for _,r in ipairs(p.rows)do
         assert(not rows[r.label],'Duplicate setting/action: '..r.label)
         assert(type(r.command)=='function' and type(r.help)=='string' and r.help~='')
@@ -18,24 +18,25 @@ for i,p in ipairs(pages)do
     end
 end
 local expected={
-    ['Основное']={'Режим полёта','Множитель скорости','Альтернативный режим FPV','Свободный полёт сквозь стены','Разрешить запуск с поднятым газом','Симуляция батареи','Ёмкость батареи','Количество ячеек'},
+    ['Основное']={'Сборка','Режим полёта','Множитель скорости','Альтернативный режим FPV','Свободный полёт сквозь стены','Разрешить запуск с поднятым газом','Симуляция батареи','Ёмкость батареи','Количество ячеек'},
     ['Пульт']={'Устройство контроллера','Профиль контроллера','Состояние подключения','Калибровка осей','Отменить калибровку','Ход калибровки','CH1','CH2','CH3','CH4','CH5','CH6','CH7','CH8'},
     ['Камера']={'Наклон камеры','Режим видения','Стиль аналоговой камеры','Фонарик дрона','Нижняя камера'},
     ['OSD']={'Показывать OSD','Шрифт OSD','Элемент OSD','Показывать элемент','Размер элемента','Цвет элемента','Показывать обычный прицел','Обычный прицел','Показывать нижний прицел','Прицел нижней камеры','Предпросмотр нижней камеры','Сбросить выбранный элемент','Сбросить расположение OSD'},
-    ['Мир']={'Сильно замедлить мир в FPV','Погода','Время суток','Дальность загрузки геометрии'},
+    ['Мир']={'Сильно замедлить мир в FPV','Погода','Время суток','Дальность прорисовки'},
     ['Связь']={'Симуляция RSSI','Максимальная дальность','Множитель затухания','Вид помех','Препятствия ослабляют сигнал','Помехи рядом с аномалиями','Помехи аномалий'},
     ['Сканер']={'Сканировать NPC и мутантов','Сканировать аномалии','Детектор артефактов','Расстояние для сбора артефакта'},
-    ['Прочность']={'Прочность дрона','Реакция NPC и мутантов','Урон от аномалий','Множитель урона от столкновений','Неуязвимость персонажа'},
+    ['Прочность']={'Прочность дрона','Реакция NPC и мутантов','Урон от аномалий','Множитель урона от аномалий','Множитель урона от столкновений'},
     ['Боевой режим']={'Тип дрона','Мощность взрыва','Минимальная скорость удара','Тип гранаты','Количество зарядов'},
     ['Кнопки']={'Кнопка меню','Кнопка входа / выхода из FPV','Кнопка возврата к старту','Кнопка сбора артефакта','Кнопка фонарика','Кнопка камеры вниз','Кнопка сброса гранаты','Кнопка выбранного видения'},
-    ['Общие']={'Язык','Звук моторов и громкость','Лимит объектов игры','Восстановить лимит по умолчанию'},
+    ['Общие']={'Язык','Звук моторов и громкость','Профиль звука дрона','Лимит объектов игры','Восстановить лимит по умолчанию','Неуязвимость персонажа'},
 }
 local count=0
 for i,name in ipairs(pageNames)do
+    if i>11 then break end
     assert(#pages[i].rows==#expected[name])
     for _,label in ipairs(expected[name])do assert(location[label]==i,label..' in wrong section');count=count+1 end
 end
-assert(count==77,'Complete inline controller/OSD without XY rows and all combined combat settings')
+assert(count==80,'Complete inline controller/OSD, sound profiles, aircraft selector and all combined combat settings')
 local osdPage=M.sections({})[4]
 assert(osdPage.inlineRows==13 and #osdPage.rows==13 and osdPage.rows[5].compactLabel=='Размер'
  and osdPage.rows[6].compactLabel=='Цвет','Compact OSD inspector omits XY sliders and retains all other operations')
@@ -44,19 +45,50 @@ assert(osdPage.rows[4].compactLabel=='Отображать'and osdPage.rows[3].k
 assert(not rows['Положение по горизонтали']and not rows['Положение по вертикали'])
 assert(not rows['Диагностика кнопок контроллера'] and not expected['Эксперименты'])
 local function row(label)return assert(rows[label],'Missing row '..label)end
+assert(row('Сборка').command(1)=='FPVAircraftPreset 1'and row('Сборка').command(-1)=='FPVAircraftPreset 3')
+local chosen=M.sections({cfg={aircraftPreset=2}})[1].rows[1]
+assert(chosen.value=='5 inch / 650 g'and chosen.command(1)=='FPVAircraftPreset 3')
+local function distanceHelp(report,translate)
+    local distanceRow=M.sections({distance=6,distanceStatus=report},translate)[5].rows[4]
+    assert(distanceRow.number==6 and distanceRow.set(6)=='FPVDistance 6','Live status must not replace the saved 10x selection')
+    return distanceRow.help
+end
+local limitedDistance={selected=6,requested=0,effective=0,multiplier=1,grids=0,total=10,limited=true,pending=false}
+assert(distanceHelp(limitedDistance):find('Применено: 1 ×.',1,true)and distanceHelp(limitedDistance):find('защитой памяти',1,true))
+local rampDistance={selected=6,requested=2,effective=2,multiplier=1.5,grids=10,total=10,limited=false,pending=true}
+assert(distanceHelp(rampDistance):find('Применено: 1.5 ×.',1,true)and distanceHelp(rampDistance):find('постепенно',1,true))
+local partialDistance={selected=6,requested=6,effective=1,multiplier=1.25,grids=9,total=10,limited=false,pending=true}
+assert(M.sections({distance=6,distanceStatus=limitedDistance})[5].rows[4].value=='10 × → 1 × (память)')
+assert(M.sections({distance=6,distanceStatus=partialDistance})[5].rows[4].value=='10 × → 10 × · 9/10')
+assert(distanceHelp(partialDistance):find('не полностью',1,true)and not distanceHelp(partialDistance):find('Применено:',1,true),'Partial writes must not claim one fully applied multiplier')
+local fullDistance={selected=6,requested=6,effective=6,multiplier=5,grids=10,total=10,limited=false,pending=false}
+assert(distanceHelp(fullDistance):find('Применено: 5 ×.',1,true)and not distanceHelp(fullDistance):find('постепенно',1,true))
+local startingDistance={selected=6,requested=0,effective=0,multiplier=1,grids=0,total=10,limited=false,pending=true}
+assert(distanceHelp(startingDistance):find('постепенно',1,true)and not distanceHelp(startingDistance):find('не полностью',1,true))
+local failedResetDistance={selected=0,requested=0,effective=0,multiplier=1,grids=0,total=10,limited=false,pending=true}
+assert(distanceHelp(failedResetDistance):find('не полностью',1,true)and not distanceHelp(failedResetDistance):find('Применено:',1,true))
+local failedPressureRestore={selected=6,requested=0,effective=0,multiplier=1,grids=9,total=10,limited=true,pending=true,restoring=true}
+assert(distanceHelp(failedPressureRestore):find('не полностью',1,true)and not distanceHelp(failedPressureRestore):find('Применено:',1,true),
+    'A failed protection rollback must not claim all grids returned to 1x')
+local separateDistance={selected=6,requested=0,effective=0,multiplier=1,grids=10,total=10,limited=true,pending=true,
+ render={selected=6,state=1,available=true,multiplier=5,clamped=false}}
+local separateRow=M.sections({distance=6,distanceStatus=separateDistance})[5].rows[4]
+assert(separateRow.value=='10 × → 1 × (память)'and separateRow.help:find('Загруженные объекты: 5 ×.',1,true)
+ and separateRow.help:find('Дальность мира: Применено: 1 ×.',1,true),'World1 must remain the primary actual distance despite secondary renderer5')
+assert(separateRow.help:find('Дальность мира:',1,true)<separateRow.help:find('Загруженные объекты:',1,true))
 assert(row('Симуляция батареи').value=='Вкл.' and row('Симуляция батареи').command()=='FPVBattery 0 1500 6')
 assert(row('Ёмкость батареи').set(1525)=='FPVBattery 1 1550 6' and row('Количество ячеек').set(8)=='FPVBattery 1 1500 8')
 local storedPack={enabled=false,capacity=2750,cells=4}
 local packRows=M.sections({batterySettings=storedPack})[1].rows
-assert(packRows[6].command()=='FPVBattery 1 2750 4' and packRows[7].set(20001)=='FPVBattery 0 20000 4'
- and packRows[8].set(1)=='FPVBattery 0 2750 2' and not storedPack.enabled and storedPack.capacity==2750)
+assert(packRows[7].command()=='FPVBattery 1 2750 4' and packRows[8].set(20001)=='FPVBattery 0 20000 4'
+ and packRows[9].set(1)=='FPVBattery 0 2750 2' and not storedPack.enabled and storedPack.capacity==2750)
 
 local sliders={
-    ['Множитель скорости']={0,5,.05},
+    ['Множитель скорости']={1,5,.05},
     ['Ёмкость батареи']={300,20000,50},
     ['Количество ячеек']={2,8,1},
     ['Наклон камеры']={0,60,1},
-    ['Дальность загрузки геометрии']={0,6,1},
+    ['Дальность прорисовки']={0,6,1},
     ['Максимальная дальность']={50,20000,50},
     ['Множитель затухания']={0,5,.05},
     ['Множитель урона от столкновений']={0,5,.05},
@@ -73,23 +105,23 @@ for label,bounds in pairs(sliders)do
     assert(type(r.format(r.number))=='string')
 end
 assert(row('Множитель скорости').command(1)=='FPVSettings 5.00 60')
-assert(row('Множитель скорости').set(.124)=='FPVSettings 0.10 60')
-assert(row('Множитель скорости').set(.126)=='FPVSettings 0.15 60')
-assert(row('Множитель скорости').format(.126)=='0.15 ×')
+assert(row('Множитель скорости').set(.124)=='FPVSettings 1.00 60')
+assert(row('Множитель скорости').set(.126)=='FPVSettings 1.00 60')
+assert(row('Множитель скорости').format(.126)=='1.00 ×')
 assert(row('Наклон камеры').command(1)=='FPVSettings 5 60')
 assert(row('Наклон камеры').set(12.6)=='FPVSettings 5 13')
-assert(row('Дальность загрузки геометрии').command(1)=='FPVDistance 6')
-local factors={'1 ×','1.25 ×','1.5 ×','2 ×','3 ×','4 ×','5 ×'}
+assert(row('Дальность прорисовки').command(1)=='FPVDistance 6')
+local factors={'1 ×','1.25 ×','1.5 ×','2 ×','3 ×','5 ×','10 ×'}
 for i=0,6 do
-    assert(row('Дальность загрузки геометрии').format(i)==factors[i+1])
-    assert(row('Дальность загрузки геометрии').set(i)=='FPVDistance '..i)
+    assert(row('Дальность прорисовки').format(i)==factors[i+1])
+    assert(row('Дальность прорисовки').set(i)=='FPVDistance '..i)
 end
-assert(row('Дальность загрузки геометрии').set(2.6)=='FPVDistance 3')
+assert(row('Дальность прорисовки').set(2.6)=='FPVDistance 3')
 assert(row('Альтернативный режим FPV').command(1)=='FPVOption alternate 0')
 assert(row('Свободный полёт сквозь стены').command(1)=='FPVOption noclip 1')
 assert(row('Неуязвимость персонажа').command(1)=='FPVOption god 1')
-assert(row('Режим видения').command(1)=='FPVVision 0')
-assert(row('Режим видения').value=='Green Hot')
+assert(row('Режим видения').command(1)=='FPVVision 4')
+assert(row('Режим видения').value=='White Hot')
 assert(row('Помехи аномалий').command(1)=='FPVAnomalyStyle 0')
 assert(row('Максимальная дальность').command(1)=='FPVSignal 1 20000 5')
 assert(row('Максимальная дальность').set(19774)=='FPVSignal 1 19750 5')
@@ -155,7 +187,7 @@ for mode=0,3 do
  assert(data.mode==mode and data.power==2.25,'Rendering never mutates saved combat fields')
 end
 local defaultCount=0;for _,p in ipairs(M.sections({}))do defaultCount=defaultCount+#p.rows end
-assert(defaultCount==73)
+assert(defaultCount==155)
 assert(row('Вид помех').command(1)=='FPVExperiments 0 1 1 1 1 1 1 1 1')
 local featureTokens={obstacles=2,characters=3,anomaliesScan=4,droneHP=5,reaction=6,anomalyInterference=7,anomalyDamage=8,detector=9}
 local featureLabels={obstacles='Препятствия ослабляют сигнал',characters='Сканировать NPC и мутантов',anomaliesScan='Сканировать аномалии',
@@ -218,9 +250,10 @@ assert(saved.cfg.speed_preset==1.234567 and saved.radio.range==1537 and saved.ra
 assert(savedRows['Множитель скорости'].set(0/0)==savedRows['Множитель скорости'].set(1.234567),'Ignore non-finite slider input')
 assert(savedRows['Множитель скорости'].set(math.huge)==savedRows['Множитель скорости'].set(1.234567))
 local zeroPages=M.sections({cfg={speed_preset=0,camera_tilt=0},radio={range=50,attenuation=0},impact=0,distance=0})
-assert(zeroPages[1].rows[2].number==0 and zeroPages[3].rows[1].number==0 and zeroPages[8].rows[4].number==0)
+local zeroImpact;for _,r in ipairs(zeroPages[8].rows)do if r.key=='Множитель урона от столкновений'then zeroImpact=r end end
+assert(zeroPages[1].rows[3].number==1 and zeroPages[3].rows[1].number==0 and zeroImpact.number==0)
 local modePages=M.sections({vision=12})
-assert(modePages[3].rows[2].value=='IR LED','Keep every saved numeric vision mode ID')
+assert(modePages[3].rows[2].value=='Night Vision','Retired saved approximation maps to public night vision without exposing a hidden mode')
 
 -- Every row and help text remains usable in the supported five menu languages.
 local prefix=os.tmpname()..'-'
@@ -231,7 +264,7 @@ for language=0,4 do
     local f=assert(io.open(languageFile,'w'));f:write(tostring(language));f:close()
     text.update(language*2)
     local localized=M.sections({armament={mode=3}},text.translate)
-    assert(#localized==11)
+    assert(#localized==15)
     if language==1 then assert(localized[6].label=='Зв’язок')end
     if language==2 then assert(localized[6].label=='Signal' and localized[8].label=='Durability')end
     if language>=2 then
@@ -266,17 +299,34 @@ for i=1,8 do
 end
 local groups=M.pages(s)
 local groupLabels={'Полёт','Изображение','Оснащение','Мир и связь','Настройки'}
-local groupSections={{'Основное'},{'Камера','OSD'},{'Боевой режим','Сканер','Прочность'},{'Мир','Связь'},{'Общие','Пульт','Кнопки'}}
+local groupSections={{'Основное','Сборка дрона'},{'Камера','OSD'},{'Боевой режим','Сканер','Прочность'},{'Мир','Ветер','Связь','Каналы связи'},{'Общие','Пульт','Кнопки','Рейты'}}
 assert(#groups==5)
 local groupedCount=0
 for i,g in ipairs(groups)do
     assert(g.label==groupLabels[i]and #g.sections==#groupSections[i])
     for j,section in ipairs(g.sections)do assert(section.label==groupSections[i][j]);groupedCount=groupedCount+#section.rows end
 end
-assert(groupedCount==77 and #groups[5].sections[3].rows==8 and #groups[5].sections[2].rows==14,
+assert(groupedCount==159 and #groups[5].sections[3].rows==8 and #groups[5].sections[2].rows==14,
  'Controller belongs inside Settings, alongside General and all eight button assignments')
 for lang=0,4 do
     local f=assert(io.open(languageFile,'w'));f:write(tostring(lang));f:close();text.update(20+lang*2)
+    for _,report in ipairs({limitedDistance,rampDistance,partialDistance,fullDistance,startingDistance,failedResetDistance,failedPressureRestore})do
+        local help=distanceHelp(report,text.translate)
+        if lang>=2 then assert(not cyrillic(help),'Loading status/help must follow the selected language')end
+    end
+    for _,render in ipairs({{state=1,available=true,multiplier=5},{state=1,available=true,multiplier=2.5,clamped=true},
+      {state=2,available=true,multiplier=1,limited=true},{state=3,pending=true},{state=4,foreign=true},{state=0}})do
+        separateDistance.render=render
+        local current=M.sections({distance=6,distanceStatus=separateDistance},text.translate)[5].rows[4]
+        assert(current.number==6 and current.set(6)=='FPVDistance 6')
+        if lang>=2 then assert(not cyrillic(current.help)and not cyrillic(current.value)and not cyrillic(current.label),'Separate renderer/loading states must follow five-language preference')end
+    end
+    for _,trees in ipairs({{available=true,state=1,multiplier=2/.7,clamped=true},{available=true,state=2,multiplier=1,limited=true},{state=3,pending=true},{state=4,foreign=true},{state=0}})do
+        separateDistance.trees=trees;separateDistance.treeGridState=2
+        local forest=M.sections({distance=6,distanceStatus=separateDistance},text.translate)[5].rows[4]
+        assert(forest.number==6 and forest.set(6)=='FPVDistance 6')
+        if lang>=2 then assert(not cyrillic(forest.help),'Tree applied/unconfirmed/foreign/limited text must follow allfive languages')end
+    end
     for _,g in ipairs(M.pages({},text.translate))do
         if lang>=2 then assert(not cyrillic(g.label)and not cyrillic(g.description))end
         for _,section in ipairs(g.sections)do
@@ -301,4 +351,4 @@ for lang=0,4 do
     end
 end
 os.remove(languageFile);os.remove(prefix:sub(1,-2))
-print('PASS PDA five groups/eleven sections, Equipment restored, 77 maximum rows/73 unarmed, OSD13/no XY rows, charges1..20 then unlimited at right21/stored0, complete inline settings/14 sliders/eight captures and modes, precision and five languages')
+print('PASS PDA five groups/fifteen sections, stable0..10 IDs +75 complete profile fields,159maximum rows/155unarmed, ready presets and motor fit, OSD13/no XY rows, charges1..20 then unlimited, inline controllers/captures/modes, sound profiles, precision and five languages')

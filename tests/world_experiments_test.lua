@@ -1,4 +1,8 @@
-local M=dofile('mod/Scripts/world_experiments.lua')
+local M
+if arg[1]then
+    local f=assert(io.open(arg[1],'r'));local text=f:read('*a');f:close()
+    M=assert(load(text,'@mod/Scripts/world_experiments.lua'))()
+else M=dofile('mod/Scripts/world_experiments.lua')end
 -- Logical fixtures use the injected clock so host load/GC cannot consume a
 -- native time slice between assertions. The separate slow-native fixture
 -- below advances its own clock and verifies the real 1.5 ms deadline.
@@ -103,10 +107,10 @@ assert(human.writes==0 and mutant.writes==0)
 s=session();lists.Agent={}
 local electro=actor({X=100,Y=0,Z=0},nil,nil,'BP_ElectroAnomaly_C')
 lists.UIDActor_Anomaly={electro}
-g=api:update(s,{anomaliesScan=true,anomalyInterference=true,anomalyDamage=true},0,0)
+g=api:update(s,{droneHP=true,anomaliesScan=true,anomalyInterference=true,anomalyDamage=true},0,0)
 assert(#g.markers==1 and g.markers[1].type==3 and g.anomalyInterference==95 and g.anomalyDamageRate==40)
 s.flight.p.x=13
-g=api:update(s,{anomaliesScan=true,anomalyInterference=true,anomalyDamage=true},.1,.21)
+g=api:update(s,{droneHP=true,anomaliesScan=true,anomalyInterference=true,anomalyDamage=true},.1,.21)
 assert(g.anomalyInterference==0 and g.anomalyDamageRate==0)
 s.flight.p.x=9
 g=api:update(s,{anomaliesScan=true,anomalyInterference=true},.1,.42)
@@ -217,28 +221,36 @@ local notifications={}
 NotifyOnNewObject=function(path,callback)assert(not notifications[path]);notifications[path]=callback end
 local streaming=logicalAPI(library,function()end)
 lists.UIDActor_Anomaly={};s=session()
-g=streaming:update(s,{anomalyDamage=true,anomalyInterference=true},0,0)
+g=streaming:update(s,{droneHP=true,anomalyDamage=true,anomalyInterference=true},0,0)
 local fresh=actor({X=1000,Y=0,Z=0})
 notifications['/Script/Stalker2.UIDActor_Anomaly'](fresh)
-streaming:update(s,{anomalyDamage=true,anomalyInterference=true},.016,.016)
+streaming:update(s,{droneHP=true,anomalyDamage=true,anomalyInterference=true},.016,.016)
 assert(#g.entries==1)
 s.flight.p.x=20
-streaming:hazards(s,{anomalyDamage=true},.1,{X=0,Y=0,Z=0})
+streaming:hazards(s,{droneHP=true,anomalyDamage=true},.1,{X=0,Y=0,Z=0})
 assert(math.abs(g.anomalyDamageAmount-.8)<1e-6,'crossing four metres of a twenty-metre segment charges only its inside fraction')
 assert(g.anomalyDamageRate==0,'end point is already outside the anomaly')
 s.flight.p.x=10
-streaming:hazards(s,{anomalyDamage=true,anomalyInterference=true},.1)
+streaming:hazards(s,{droneHP=true,anomalyDamage=true,anomalyInterference=true},.1)
 assert(g.anomalyDamageAmount==4 and g.anomalyInterference==95)
+streaming:hazards(s,{droneHP=false,anomalyDamage=true,anomalyInterference=true},.1)
+assert(g.anomalyDamageAmount==0 and g.anomalyDamageRate==0 and g.anomalyInterference==95,'durability OFF must suppress anomaly damage without disabling interference')
+streaming:hazards(s,{droneHP=true,anomalyDamage=true,anomalyDamageMultiplier=2},.1)
+assert(g.anomalyDamageAmount==8 and g.anomalyDamageRate==80,'independent anomaly coefficient scales actual integrated hazard damage')
+streaming:hazards(s,{droneHP=true,anomalyDamage=true,anomalyDamageMultiplier=0},.1)
+assert(g.anomalyDamageAmount==0 and g.anomalyDamageRate==0,'zero coefficient disables anomaly damage without removing the hazard')
+streaming:hazards(s,{droneHP=true,anomalyDamage=true,anomalyDamageMultiplier=0/0},.1)
+assert(g.anomalyDamageAmount==4,'invalid coefficient retains the existing1x behavior')
 fresh.invalid=true
-streaming:hazards(s,{anomalyDamage=true,anomalyInterference=true},.1)
+streaming:hazards(s,{droneHP=true,anomalyDamage=true,anomalyInterference=true},.1)
 assert(g.anomalyDamageAmount==0 and g.anomalyInterference==0,'expired geometry never damages the drone')
 streaming:finish(s)
 notifications['/Script/Stalker2.UIDActor_Anomaly'](actor())
 s=session();local nextFlight=logicalAPI(library,function()end)
-nextFlight:update(s,{anomalyDamage=true},0,1)
+nextFlight:update(s,{droneHP=true,anomalyDamage=true},0,1)
 assert(#s.worldExperiments.entries==0)
 notifications['/Script/Stalker2.UIDActor_Anomaly'](actor({X=100,Y=0,Z=0}))
-nextFlight:update(s,{anomalyDamage=true},.016,1.016)
+nextFlight:update(s,{droneHP=true,anomalyDamage=true},.016,1.016)
 assert(#s.worldExperiments.entries==1,'existing observers dispatch to a new flight API without duplicate registration')
 nextFlight:finish(s);NotifyOnNewObject=nil
 
@@ -249,7 +261,7 @@ local prompt=logicalAPI(library,function()end);prompt.nativeBudget=1
 s=session();lists.Agent={};lists.UIDActor_Anomaly={}
 for n=1,520 do lists.Agent[n]=actor({X=100000+n*100,Y=0,Z=0},0)end
 for n=1,128 do lists.UIDActor_Anomaly[n]=actor({X=200000+n*100,Y=0,Z=0})end
-local options={characters=true,anomaliesScan=true,anomalyDamage=true,anomalyInterference=true}
+local options={droneHP=true,characters=true,anomaliesScan=true,anomalyDamage=true,anomalyInterference=true}
 g=prompt:update(s,options,.016,0)
 assert(#g.buckets.Agent==16)
 local freshBase=actor({X=1000,Y=0,Z=0})
@@ -283,24 +295,24 @@ prompt:finish(s)
 local deferred=logicalAPI(library,function()end);deferred.nativeBudget=1
 s=session();lists.UIDActor_Anomaly={}
 for n=1,520 do lists.UIDActor_Anomaly[n]=actor({X=200000+n*100,Y=0,Z=0})end
-g=deferred:update(s,{anomalyDamage=true,anomaliesScan=true},.016,0)
+g=deferred:update(s,{droneHP=true,anomalyDamage=true,anomaliesScan=true},.016,0)
 local constructing=actor({X=0,Y=0,Z=0});constructing.world=nil
 notifications['/Script/Stalker2.UIDActor_Anomaly'](constructing)
-deferred:update(s,{anomalyDamage=true,anomaliesScan=true},.016,.016)
+deferred:update(s,{droneHP=true,anomalyDamage=true,anomaliesScan=true},.016,.016)
 local q=g.queues.UIDActor_Anomaly
 assert(q.criticalRetries[q.criticalHead].tries==1,'constructor retry is attempted once in its first frame')
 assert(#g.entries==31 and g.performance.discovered==16,'waiting retry leaves fifteen attempts for the initial backlog')
-deferred:update(s,{anomalyDamage=true,anomaliesScan=true},.016,.017)
+deferred:update(s,{droneHP=true,anomalyDamage=true,anomaliesScan=true},.016,.017)
 assert(q.criticalRetries[q.criticalHead].tries==2 and #g.entries==46,'each deferred retry is attempted at most once in a frame')
 constructing.world=world
-deferred:update(s,{anomalyDamage=true,anomaliesScan=true},.016,.018)
+deferred:update(s,{droneHP=true,anomalyDamage=true,anomaliesScan=true},.016,.018)
 assert(g.byAddress[constructing] and g.anomalyDamageRate==40,'ready constructor hazard bypasses the initial backlog on the next frame')
 assert(q.initial and q.cursor<q.limit,'regression still has a large initial anomaly backlog')
 local nextFrame=actor({X=0,Y=0,Z=0});nextFrame.world=nil
 notifications['/Script/Stalker2.UIDActor_Anomaly'](nextFrame)
-deferred:update(s,{anomalyDamage=true,anomaliesScan=true},.001,.019)
+deferred:update(s,{droneHP=true,anomalyDamage=true,anomaliesScan=true},.001,.019)
 assert(not g.byAddress[nextFrame]);nextFrame.world=world
-deferred:update(s,{anomalyDamage=true,anomaliesScan=true},.001,.020)
+deferred:update(s,{droneHP=true,anomalyDamage=true,anomaliesScan=true},.001,.020)
 assert(g.byAddress[nextFrame] and g.anomalyDamageRate==80,'notify with world absent becomes an active hazard on the immediately following frame')
 assert(type(g.performance.hazardsMs)=='number','main performance timing key remains available')
 deferred:finish(s)
@@ -343,15 +355,15 @@ bounded:finish(s)
 local full=logicalAPI(library,function()end);full.nativeBudget=1
 s=session();lists.Agent={};lists.UIDActor_Anomaly={}
 for n=1,2048 do lists.Agent[n]=actor({X=100000+n*100,Y=0,Z=0},0)end
-g=full:update(s,{characters=true,anomalyDamage=true},.016,0)
-for n=1,134 do full:update(s,{characters=true,anomalyDamage=true},.016,n*.016)end
+g=full:update(s,{droneHP=true,characters=true,anomalyDamage=true},.016,0)
+for n=1,134 do full:update(s,{droneHP=true,characters=true,anomalyDamage=true},.016,n*.016)end
 assert(#g.entries==2048)
 local urgent=actor({X=0,Y=0,Z=0})
 notifications['/Script/Stalker2.UIDActor_Anomaly'](urgent)
-full:update(s,{characters=true,anomalyDamage=true},.016,3)
+full:update(s,{droneHP=true,characters=true,anomalyDamage=true},.016,3)
 assert(#g.entries==2048 and g.byAddress[urgent] and g.anomalyDamageRate==40,'far NPC eviction reserves prompt hazard observation at capacity')
 s.flight.p.x=20
-full:hazards(s,{anomalyDamage=true},.1,{X=-2000,Y=0,Z=0})
+full:hazards(s,{droneHP=true,anomalyDamage=true},.1,{X=-2000,Y=0,Z=0})
 assert(math.abs(g.anomalyDamageAmount-.4)<1e-6,'spatial segment query retains swept damage with both endpoints outside')
 full:finish(s)
 -- Sensor silhouettes use the loaded character cache independently of scan UI.
@@ -414,7 +426,7 @@ g=guarded:update(s,{characters=true},.016,0);assert(#g.entries==0 and #g.markers
 guarded:finish(s)
 s=session();local hiddenHazard=actor({X=100,Y=0,Z=0});hiddenHazard.bHidden=true
 lists.UIDActor_Anomaly={hiddenHazard}
-g=guarded:update(s,{anomaliesScan=true,anomalyDamage=true},.016,0)
+g=guarded:update(s,{droneHP=true,anomaliesScan=true,anomalyDamage=true},.016,0)
 assert(#g.markers==1 and M.markerCurrent(s,g.markers[1]) and g.anomalyDamageRate==40,
     'hidden/nonvisual anomaly volumes must not be confused with pooled hidden NPCs')
 guarded:finish(s)
@@ -422,14 +434,14 @@ guarded:finish(s)
 -- Engine actor-location accessors return the origin before root construction.
 -- Retain the constructor event, but never cache that default-position scan.
 s=session();lists.UIDActor_Anomaly={}
-g=guarded:update(s,{anomaliesScan=true,anomalyDamage=true},.016,0)
+g=guarded:update(s,{droneHP=true,anomaliesScan=true,anomalyDamage=true},.016,0)
 local rootPending=actor({X=0,Y=0,Z=0});rootPending.RootComponent=object{invalid=true}
 notifications['/Script/Stalker2.UIDActor_Anomaly'](rootPending)
-guarded:update(s,{anomaliesScan=true,anomalyDamage=true},.016,.016)
+guarded:update(s,{droneHP=true,anomaliesScan=true,anomalyDamage=true},.016,.016)
 assert(#g.entries==0 and #g.markers==0 and g.anomalyDamageRate==0,
     'world installed but root absent does not produce an origin phantom')
 rootPending.RootComponent=object();rootPending.position.X=100
-guarded:update(s,{anomaliesScan=true,anomalyDamage=true},.001,.017)
+guarded:update(s,{droneHP=true,anomaliesScan=true,anomalyDamage=true},.001,.017)
 assert(g.byAddress[rootPending] and #g.markers==1 and g.anomalyDamageRate==40,
     'a genuine root-ready streamed hazard appears on the next frame without arbitrary debounce')
 guarded:finish(s)
@@ -439,13 +451,13 @@ guarded:finish(s)
 s=session();local transient=actor({X=100,Y=0,Z=0});lists.UIDActor_Anomaly={transient}
 local transformReady=true
 function transient:K2_GetActorLocation()if transformReady then return self.position end end
-g=guarded:update(s,{anomaliesScan=true,anomalyDamage=true},.016,0)
+g=guarded:update(s,{droneHP=true,anomaliesScan=true,anomalyDamage=true},.016,0)
 published=g.markers[1];transformReady=false
-guarded:update(s,{anomaliesScan=true,anomalyDamage=true},.001,.001)
+guarded:update(s,{droneHP=true,anomaliesScan=true,anomalyDamage=true},.001,.001)
 assert(#g.markers==0 and #g.entries==1 and g.entries[1].suspended and g.anomalyDamageRate==0
     and not M.markerCurrent(s,published),'invalid native transform cannot keep cached phantom geometry')
 transformReady=true
-guarded:update(s,{anomaliesScan=true,anomalyDamage=true},.016,.04)
+guarded:update(s,{droneHP=true,anomaliesScan=true,anomalyDamage=true},.016,.04)
 assert(#g.markers==1 and not g.entries[1].suspended and g.anomalyDamageRate==40)
 guarded:finish(s)
 

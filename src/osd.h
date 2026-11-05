@@ -179,17 +179,31 @@ struct Item{double x,y;int size,color;bool visible;};
 inline constexpr int itemCount=15;
 inline const std::array<Item,itemCount> defaults={{{.14,.80,24,0,true},{.82,.80,24,0,true},{.82,.86,24,0,true},{.50,.50,24,0,true},{.50,.50,24,0,true},{.14,.86,24,0,true},{.50,.12,24,0,true},{.50,.21,24,0,true},{.14,.73,24,0,false},{.82,.73,24,0,false},{.14,.66,24,0,true},{.90,.09,14,0,true},{.90,.14,14,3,true},{.90,.19,14,2,true},{.22,.59,14,0,true}}};
 inline auto items=defaults;
+inline Item dragStart{};
+inline bool dragResize=false;
+inline POINT dragPoint{};
+inline RECT dragBounds{};
+inline double dragOffsetX=0,dragOffsetY=0;
+inline int resizeItemSize(int initial,POINT start,POINT current,RECT box){
+    const double w=std::max(1L,box.right-box.left),h=std::max(1L,box.bottom-box.top);
+    const double ratio=1+2*((current.x-start.x)*w+(current.y-start.y)*h)/(w*w+h*h);
+    return std::clamp(static_cast<int>(std::lround(initial*ratio)),14,72);
+}
 inline const wchar_t* names[]={L"Speed / km/h",L"Altitude / m (home)",L"Home distance / m",L"Artificial horizon",L"Crosshair",L"Flight timer",L"Heading / degrees",L"Home direction",L"Throttle / %",L"Vertical speed / m/s",L"RSSI / % (simulated)",L"Здоровье дрона / %",L"Детектор артефактов",L"Запас гранат",L"Батарея дрона"};
 static_assert(std::size(names)==itemCount);
-inline COLORREF colors[]={RGB(255,255,255),RGB(80,255,110),RGB(255,220,60),RGB(60,225,255),RGB(255,110,110)};
+inline COLORREF colors[]={RGB(255,255,255),RGB(80,255,110),RGB(255,220,60),RGB(60,225,255),RGB(255,110,110),
+    RGB(255,155,45),RGB(95,150,255),RGB(180,125,255),RGB(255,125,215),RGB(50,220,185),RGB(190,255,70),RGB(185,195,205)};
+inline constexpr int colorCount=static_cast<int>(std::size(colors));
+inline const wchar_t* colorNames[]={L"White",L"Green",L"Yellow",L"Cyan",L"Red",L"Orange",L"Blue",L"Violet",L"Pink",L"Teal",L"Lime",L"Grey"};
+static_assert(std::size(colorNames)==std::size(colors));
 inline RECT bounds[itemCount]{};
 inline int fontChoice=0;
 inline HWND fontBox=nullptr;
 inline const wchar_t* fontNames[]={L"Consolas",L"Betaflight",L"Cascadia Mono",L"Courier New",L"Lucida Console",L"Segoe UI",L"Arial",L"Bahnschrift"};
 inline HFONT fonts[8][87]{};
-inline HDC glyphDC[5]{};
-inline HBITMAP glyphBitmap[5]{};
-inline HGDIOBJ glyphOld[5]{};
+inline HDC glyphDC[colorCount]{};
+inline HBITMAP glyphBitmap[colorCount]{};
+inline HGDIOBJ glyphOld[colorCount]{};
 #pragma comment(lib,"msimg32.lib")
 inline bool loadBetaflight(){
     if(glyphDC[0])return true;
@@ -197,7 +211,7 @@ inline bool loadBetaflight(){
     if(!(in>>text)||text!="MAX7456")return false;
     std::array<unsigned char,256*64> bytes{};
     for(auto& b:bytes){if(!(in>>text)||text.size()!=8||text.find_first_not_of("01")!=std::string::npos)return false;b=static_cast<unsigned char>(std::stoi(text,nullptr,2));}
-    for(int color=0;color<5;++color){
+    for(int color=0;color<colorCount;++color){
         BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=192;info.bmiHeader.biHeight=-288;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
         void* pixels=nullptr;glyphBitmap[color]=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,&pixels,nullptr,0);if(!pixels)return false;
         auto* out=static_cast<DWORD*>(pixels);std::fill(out,out+192*288,0u);
@@ -278,7 +292,7 @@ inline void resizeEditor(HWND h){
     }
     RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
 }
-inline HFONT font(int size){size=std::clamp(size,10,96);auto& f=fonts[fontChoice][size-10];if(!f)f=CreateFontW(-size,0,0,0,FW_BOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,NONANTIALIASED_QUALITY,FIXED_PITCH,fontNames[fontChoice]);return f;}
+inline HFONT font(int size,int face=-1){size=std::clamp(size,10,96);face=face<0?fontChoice:std::clamp(face,0,7);auto& f=fonts[face][size-10];if(!f)f=CreateFontW(-size,0,0,0,FW_BOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,NONANTIALIASED_QUALITY,FIXED_PITCH,fontNames[face]);return f;}
 
 struct Surface{HDC dc=nullptr;HBITMAP bitmap=nullptr;HGDIOBJ old=nullptr;int w=0,h=0;
     void clear(){if(dc){SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);}dc=nullptr;}
@@ -286,17 +300,17 @@ struct Surface{HDC dc=nullptr;HBITMAP bitmap=nullptr;HGDIOBJ old=nullptr;int w=0
 };
 inline Surface overlaySurface,previewSurface;
 inline bool save(){
-    auto path=root/L"osd-layout.tmp";std::ofstream f(path);f<<"8 "<<enabled<<' '<<crossStyle<<' '<<fontChoice<<' '<<downCrossStyle<<' '<<downCrossVisible<<'\n';
+    auto path=root/L"osd-layout.tmp";std::ofstream f(path);f<<"9 "<<enabled<<' '<<crossStyle<<' '<<fontChoice<<' '<<downCrossStyle<<' '<<downCrossVisible<<'\n';
     for(const auto& e:items)f<<e.x<<' '<<e.y<<' '<<e.size<<' '<<e.color<<' '<<e.visible<<'\n';
     f.close();return f&&MoveFileExW(path.c_str(),(root/L"osd-layout.txt").c_str(),MOVEFILE_REPLACE_EXISTING);
 }
 inline bool load(){
     std::ifstream f(root/L"osd-layout.txt");int v=0,on=1,style=0,downStyle=4,downVisible=1;auto candidate=defaults;
-    if(!(f>>v>>on>>style)||(v<1||v>8)||on<0||on>1||style<0||style>(v>=6?5:2))return false;
+    if(!(f>>v>>on>>style)||(v<1||v>9)||on<0||on>1||style<0||style>(v>=6?5:2))return false;
     int face=0;if(v>=2&&(!(f>>face)||face<0||face>=8))return false;
     if(v>=6&&(!(f>>downStyle)||downStyle<0||downStyle>5))return false;
     if(v>=7&&(!(f>>downVisible)||downVisible<0||downVisible>1))return false;
-    for(int i=0;i<(v>=8?itemCount:v>=5?14:v==4?13:v==3?11:10);++i){auto& e=candidate[i];int visible=0;if(!(f>>e.x>>e.y>>e.size>>e.color>>visible)||!std::isfinite(e.x)||!std::isfinite(e.y)||e.x<0||e.x>1||e.y<0||e.y>1||e.size<14||e.size>72||e.color<0||e.color>4||visible<0||visible>1)return false;e.visible=visible!=0;}
+    for(int i=0;i<(v>=8?itemCount:v>=5?14:v==4?13:v==3?11:10);++i){auto& e=candidate[i];int visible=0;if(!(f>>e.x>>e.y>>e.size>>e.color>>visible)||!std::isfinite(e.x)||!std::isfinite(e.y)||e.x<0||e.x>1||e.y<0||e.y>1||e.size<14||e.size>72||e.color<0||e.color>(v>=9?colorCount-1:4)||visible<0||visible>1)return false;e.visible=visible!=0;}
     std::string extra;if(v>=6&&(f>>extra))return false;
     items=candidate;enabled=on!=0;crossStyle=style;fontChoice=face;downCrossStyle=downStyle;downCrossVisible=downVisible!=0;return true;
 }
@@ -375,7 +389,8 @@ inline void draw(HDC dc,RECT area,bool sample){
             SetTextColor(dc,RGB(1,1,1));for(int ox:{-1,1})for(int oy:{-1,1})TextOutW(dc,x+ox,y+oy,text,static_cast<int>(wcslen(text)));
             SetTextColor(dc,color);TextOutW(dc,x,y,text,static_cast<int>(wcslen(text)));}SelectObject(dc,old);bounds[i]={x,y,x+extent.cx,y+extent.cy};
         }
-        if(sample&&selected==i){auto brush=CreateSolidBrush(RGB(80,150,255));FrameRect(dc,&bounds[i],brush);DeleteObject(brush);}
+        if(sample&&selected==i){auto brush=CreateSolidBrush(RGB(80,150,255));FrameRect(dc,&bounds[i],brush);
+            RECT handle{bounds[i].right-4,bounds[i].bottom-4,bounds[i].right+4,bounds[i].bottom+4};FillRect(dc,&handle,brush);DeleteObject(brush);}
     }
 }
 inline const wchar_t* visibilityLabel(bool crosshair=false){
@@ -553,10 +568,24 @@ inline LRESULT CALLBACK previewProc(HWND h,UINT m,WPARAM wp,LPARAM lp){
         for(int x=0;x<rc.right;x+=40)line(mem,x,0,x,rc.bottom,RGB(38,45,53),1);
         for(int y=0;y<rc.bottom;y+=40)line(mem,0,y,rc.right,y,RGB(38,45,53),1);
         draw(mem,rc,true);BitBlt(dc,0,0,rc.right,rc.bottom,mem,0,0,SRCCOPY);EndPaint(h,&ps);return 0;}
-    if(m==WM_LBUTTONDOWN){POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};for(int i=itemCount-1;i>=0;--i)if((i==4&&previewCameraDown?downCrossVisible:items[i].visible)&&PtInRect(&bounds[i],pt)){selected=drag=i;SendMessageW(list,LB_SETCURSEL,i,0);SetCapture(h);refreshControls();break;}return 0;}
-    if(m==WM_MOUSEMOVE&&drag>=0){RECT rc{};GetClientRect(h,&rc);items[drag].x=std::clamp(static_cast<double>(GET_X_LPARAM(lp))/rc.right,.02,.98);items[drag].y=std::clamp(static_cast<double>(GET_Y_LPARAM(lp))/rc.bottom,.02,.98);InvalidateRect(h,nullptr,FALSE);return 0;}
-    if(m==WM_LBUTTONUP){drag=-1;ReleaseCapture();save();return 0;}
-    if(m==WM_CAPTURECHANGED){drag=-1;return 0;}
+    if(m==WM_LBUTTONDOWN){
+        POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};RECT rc{};GetClientRect(h,&rc);if(rc.right<=0||rc.bottom<=0)return 0;
+        int hit=-1;dragResize=false;const auto b=bounds[selected];
+        if((selected==4&&previewCameraDown?downCrossVisible:items[selected].visible)&&b.right>b.left&&b.bottom>b.top&&std::abs(pt.x-b.right)<=10&&std::abs(pt.y-b.bottom)<=10){hit=selected;dragResize=true;}
+        else for(int i=itemCount-1;i>=0;--i)if((i==4&&previewCameraDown?downCrossVisible:items[i].visible)&&PtInRect(&bounds[i],pt)){hit=i;break;}
+        if(hit>=0){selected=drag=hit;dragStart=items[hit];dragPoint=pt;dragBounds=bounds[hit];
+            dragOffsetX=static_cast<double>(pt.x)/rc.right-dragStart.x;dragOffsetY=static_cast<double>(pt.y)/rc.bottom-dragStart.y;
+            SendMessageW(list,LB_SETCURSEL,hit,0);SetCapture(h);refreshControls();}return 0;
+    }
+    if(m==WM_MOUSEMOVE&&drag>=0){
+        RECT rc{};GetClientRect(h,&rc);if(rc.right<=0||rc.bottom<=0)return 0;
+        POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        if(dragResize)items[drag].size=resizeItemSize(dragStart.size,dragPoint,pt,dragBounds);
+        else{items[drag].x=std::clamp(static_cast<double>(pt.x)/rc.right-dragOffsetX,.02,.98);items[drag].y=std::clamp(static_cast<double>(pt.y)/rc.bottom-dragOffsetY,.02,.98);}
+        InvalidateRect(h,nullptr,FALSE);return 0;
+    }
+    if(m==WM_LBUTTONUP){if(drag>=0){const auto value=items[drag];drag=-1;ReleaseCapture();if(value.x!=dragStart.x||value.y!=dragStart.y||value.size!=dragStart.size)save();refreshControls();}return 0;}
+    if(m==WM_CAPTURECHANGED){if(drag>=0){auto& value=items[drag];value.x=dragStart.x;value.y=dragStart.y;value.size=dragStart.size;drag=-1;refreshControls();}return 0;}
     return DefWindowProcW(h,m,wp,lp);
 }
 inline LRESULT CALLBACK overlayProc(HWND h,UINT m,WPARAM wp,LPARAM lp){
@@ -567,6 +596,17 @@ inline LRESULT CALLBACK overlayProc(HWND h,UINT m,WPARAM wp,LPARAM lp){
     return DefWindowProcW(h,m,wp,lp);
 }
 inline LRESULT CALLBACK editorProc(HWND h,UINT m,WPARAM wp,LPARAM lp){
+    if(m==WM_MEASUREITEM&&wp==209){reinterpret_cast<MEASUREITEMSTRUCT*>(lp)->itemHeight=28;return TRUE;}
+    if(m==WM_DRAWITEM&&wp==209){
+        const auto item=reinterpret_cast<DRAWITEMSTRUCT*>(lp);const auto index=static_cast<int>(item->itemID);
+        if(index<0||index>=8)return TRUE;
+        auto background=CreateSolidBrush(item->itemState&ODS_SELECTED?RGB(78,65,30):RGB(30,34,40));FillRect(item->hDC,&item->rcItem,background);DeleteObject(background);
+        const auto height=std::clamp(item->rcItem.bottom-item->rcItem.top-6,14L,26L);
+        SetBkMode(item->hDC,TRANSPARENT);SetTextColor(item->hDC,RGB(255,255,255));const auto old=SelectObject(item->hDC,font(static_cast<int>(height),index));
+        if(index==1&&loadBetaflight())bitmapText(item->hDC,fontNames[index],item->rcItem.left+6,item->rcItem.top+3,static_cast<int>(height),0,true);
+        else TextOutW(item->hDC,item->rcItem.left+6,item->rcItem.top+3,fontNames[index],static_cast<int>(wcslen(fontNames[index])));
+        SelectObject(item->hDC,old);if(item->itemState&ODS_FOCUS)DrawFocusRect(item->hDC,&item->rcItem);return TRUE;
+    }
     if(m==WM_GETMINMAXINFO){
         auto limits=reinterpret_cast<MINMAXINFO*>(lp);
         int width=800,height=520;MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
@@ -613,14 +653,14 @@ inline void createEditor(HWND owner){
         list=child(L"LISTBOX",L"",LBS_NOTIFY|WS_BORDER|WS_VSCROLL,20,55,235,230,201);for(auto n:names)SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(n));SendMessageW(list,LB_SETCURSEL,selected,0);
         enabledBox=child(L"BUTTON",visibilityLabel(),BS_AUTOCHECKBOX,20,295,210,25,202);
         child(L"STATIC",L"Size (14-72)",0,20,327,130,24);sizeBox=child(L"EDIT",L"24",ES_NUMBER|WS_BORDER,160,322,80,26,203);
-        colorBox=child(L"COMBOBOX",L"",CBS_DROPDOWNLIST,20,360,220,160,204);for(auto name:{L"White",L"Green",L"Yellow",L"Cyan",L"Red"})SendMessageW(colorBox,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
+        colorBox=child(L"COMBOBOX",L"",CBS_DROPDOWNLIST,20,360,220,160,204);for(auto name:colorNames)SendMessageW(colorBox,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
         child(L"STATIC",L"Обычный прицел",0,20,395,235,20);
         styleBox=child(L"COMBOBOX",L"",CBS_DROPDOWNLIST,20,415,220,180,207);
         child(L"STATIC",L"Прицел нижней камеры",0,20,450,235,20);
         downStyleBox=child(L"COMBOBOX",L"",CBS_DROPDOWNLIST,20,470,220,180,210);
         for(auto box:{styleBox,downStyleBox})for(auto name:{L"Cross +",L"Dot",L"Split cross",L"Кольцо",L"Кольцо с точкой",L"Уголки"})SendMessageW(box,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
         SendMessageW(styleBox,CB_SETCURSEL,crossStyle,0);SendMessageW(downStyleBox,CB_SETCURSEL,downCrossStyle,0);
-        fontBox=child(L"COMBOBOX",L"",CBS_DROPDOWNLIST,20,515,220,230,209);for(auto name:fontNames)SendMessageW(fontBox,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));SendMessageW(fontBox,CB_SETCURSEL,fontChoice,0);
+        fontBox=child(L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS,20,515,220,230,209);for(auto name:fontNames)SendMessageW(fontBox,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));SendMessageW(fontBox,CB_SETCURSEL,fontChoice,0);
         child(L"BUTTON",L"Reset layout",0,20,555,220,30,206);child(L"BUTTON",L"Save / close",0,20,600,220,30,208);
         previewDownBox=child(L"BUTTON",L"Нижняя камера: предпросмотр",BS_AUTOCHECKBOX,280,15,800,25,211);SendMessageW(previewDownBox,BM_SETCHECK,previewCameraDown?BST_CHECKED:BST_UNCHECKED,0);
         downVisibleBox=child(L"BUTTON",L"Нижний прицел: показывать",BS_AUTOCHECKBOX,280,45,800,25,212);
@@ -676,7 +716,7 @@ inline void pump(HWND game,HWND menuWindow){
     }
     InvalidateRect(overlay,nullptr,FALSE);
 }
-inline void cleanup(){overlaySurface.clear();previewSurface.clear();noiseTexture.clear();fineNoiseTexture.clear();for(auto& family:fonts)for(auto f:family)if(f)DeleteObject(f);for(int i=0;i<5;++i)if(glyphDC[i]){SelectObject(glyphDC[i],glyphOld[i]);DeleteObject(glyphBitmap[i]);DeleteDC(glyphDC[i]);glyphDC[i]=nullptr;}
+inline void cleanup(){overlaySurface.clear();previewSurface.clear();noiseTexture.clear();fineNoiseTexture.clear();for(auto& family:fonts)for(auto f:family)if(f)DeleteObject(f);for(int i=0;i<colorCount;++i)if(glyphDC[i]){SelectObject(glyphDC[i],glyphOld[i]);DeleteObject(glyphBitmap[i]);DeleteDC(glyphDC[i]);glyphDC[i]=nullptr;}
     for(auto& icon:factionIcons){if(icon.dc){SelectObject(icon.dc,icon.previous);DeleteDC(icon.dc);}if(icon.bitmap)DeleteObject(icon.bitmap);icon={};}
     if(overlay)DestroyWindow(overlay);if(const auto editorWindow=editor.exchange(nullptr))DestroyWindow(editorWindow);}
 }

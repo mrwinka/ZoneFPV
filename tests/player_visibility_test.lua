@@ -61,6 +61,17 @@ test('dedicated shadow mesh and player-owned primitives restore exact flags',fun
     assert(weapon.bVisible and not weapon.CastShadow and not weapon.bCastStaticShadow)
 end)
 
+test('secondary PDA revealed after launch is hidden without another global scan',function()
+    local s,pawn=fixture();guard.update(s,0)
+    local pda=component(741,pawn,true,false)
+    pawn.ItemAppearanceComponent.SecondaryItemInHands=pda
+    guard.update(s,.05)
+    assert(not pda.bVisible,'new current secondary mesh must be hidden on the next equipment update')
+    pda.bVisible=true;guard.update(s,.1)
+    assert(not pda.bVisible,'animation cannot continuously re-expose a tracked secondary mesh')
+    guard.restore(s);assert(pda.bVisible,'ordinary secondary presentation is restored outside FPV')
+end)
+
 test('recursive equipment remains hidden and genuine detachment restores immediately',function()
     local s,pawn=fixture()
     local attached=actor(102,s.world,pawn);local attachedMesh=component(4,attached,true,true)

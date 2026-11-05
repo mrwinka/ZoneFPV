@@ -1,5 +1,6 @@
+﻿param([string]$ReleaseRoot)
 $ErrorActionPreference='Stop'
-$project=Split-Path $PSScriptRoot -Parent
+$project=if($ReleaseRoot){(Resolve-Path -LiteralPath $ReleaseRoot).Path}else{Split-Path $PSScriptRoot -Parent}
 function Assert-Bytes([string]$Path,[byte[]]$Expected,[string]$Label){
     if(!(Test-Path -LiteralPath $Path) -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($Path)) -ne [Convert]::ToBase64String($Expected)){throw "Changed or missing bytes: $Label"}
 }
@@ -17,6 +18,7 @@ function Test-Uninstall([switch]$PakOnly,[switch]$UnrelatedOnly){
     [IO.File]::WriteAllBytes((Join-Path $runtime 'UE4SS.dll'),$dllBytes)
     [IO.File]::WriteAllBytes((Join-Path $runtime 'UE4SS-settings.ini'),$settingsBytes)
     $ownPaks=@{'ZoneFPV_Armament_P.pak'=[byte[]]@(0,27,255,65,82,77);'ZoneFPV_PlayerScent_P.pak'=[byte[]]@(255,0,83,67,69,78,84)}
+    foreach($extension in @('pak','ucas','utoc')){$ownPaks['ZoneFPVThermalStalker2-Windows-NewContent.'+$extension]=[Text.Encoding]::UTF8.GetBytes('old thermal '+$extension)}
     if($PakOnly){$ownPaks.Remove('ZoneFPV_PlayerScent_P.pak')}
     $otherPaks=@{'OtherUserMod_P.pak'=[byte[]]@(7,4,0,255);'ZoneFPV_OtherAddon_P.pak'=[byte[]]@(71,0,255)}
     if(!$UnrelatedOnly){foreach($name in $ownPaks.Keys){[IO.File]::WriteAllBytes((Join-Path $pakDirectory $name),$ownPaks[$name])}}
@@ -71,5 +73,5 @@ function Test-Uninstall([switch]$PakOnly,[switch]$UnrelatedOnly){
 Test-Uninstall
 Test-Uninstall -PakOnly
 Test-Uninstall -UnrelatedOnly
-Write-Output 'PASS uninstall preserves own armament/scent PAK bytes and Lua/preferences, supports PAK-only without Mods, repeated removal and unrelated/base PAKs/runtime/mods'
+Write-Output 'PASS uninstall preserves own armament/scent and thermal container bytes and Lua/preferences, supports PAK-only without Mods, repeated removal and unrelated/base PAKs/runtime/mods'
 # All fixtures are retained under build; no real game files are modified.

@@ -102,3 +102,18 @@ assert(invalid:get(0)==nil,'a controller without a proven local player is unavai
 wrong.Player=player;player.PlayerController=nextPC
 assert(invalid:get(.5)==nil,'global enumeration cannot override a mismatched current player backlink')
 print('PASS controller travel, destruction, recycled identities, owner transfer, loading and discovery backoff')
+
+local restartPlayer=object()
+local restartPC=controller(restartPlayer,object());restartPlayer.PlayerController=restartPC
+local current=restartPC
+local restart=module.new(function()return current end)
+assert(restart:get(0)==restartPC)
+local oldReads=0
+restartPC.IsValid=function()oldReads=oldReads+1;error('expired controller wrapper')end
+restartPlayer.IsValid=function()oldReads=oldReads+1;error('expired local player wrapper')end
+restart:invalidate()
+assert(oldReads==0 and restart.player==nil and restart.controller==nil and restart.world==nil,
+    'restart invalidation drops handles without checking old native objects')
+local nextPlayer=object();current=controller(nextPlayer,object());nextPlayer.PlayerController=current
+assert(restart:get(.01)==current and oldReads==0 and restart.discoveries==2,'a restart rebinds a fresh proven owner before cached access')
+print('PASS explicit restart invalidation: write-free/read-free cache disposal and fresh owner discovery')
