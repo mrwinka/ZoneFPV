@@ -2,7 +2,7 @@
 local M={STREAMING_RESERVE_MB=1536,STREAMING_RAM_RESERVE_MB=256,
  STREAMING_ADMISSION_MB=2304,STREAMING_RAM_ADMISSION_MB=768,INCREASE_SECONDS=1,SETTLE_SECONDS=10,STREAMING_SLOT_RESERVE=65536,
  STAGE_SETTLE_SECONDS=1,FAST_STAGE_SETTLE_SECONDS=.25,OBJECT_STAGE_SETTLE_SECONDS=2,FAR_WARM_SLOT_RESERVE=131072,
- FOREST_DETAIL_SLOT_RESERVE=262144,BATCH_SECONDS=.004,clock=os.clock}
+ FOREST_DETAIL_SLOT_RESERVE=262144,SETTLED_DETAIL_SLOT_RESERVE=147456,BATCH_SECONDS=.004,clock=os.clock}
 local scales={1,1.25,1.5,2,3,5,10}
 -- Essential ground/foliage and optional detail use separate admitted stages.
 local names={'Terrain','Architecture','Props','TreesEnv','BakedFoliageGrid','HLOD_Terrain','HLOD_Architecture','HLOD_Architecture_HQ','HLOD_Props','HLOD_TreesEnv'}
@@ -838,6 +838,30 @@ local function ownedForecastCohort(s,ramp)
  end
  return g,a,proven,currentPlan
 end
+local function holdFarDuringSampleGap(s,ramp,v,now,sample,valid,used,critical)
+ local g,a,_,current=ownedForecastCohort(s,ramp)
+ if not current or ramp.selection~=v or critical or exitRequested(s)or s.renderRestorePending
+  or s.rangeRecoveryPending or M.hasRangeDebt()
+  or sample and(sample.objectFallback==true or sample.memoryFallback==true)then
+  ramp.lastFundedFar=nil
+  return false
+ end
+ if valid then
+  -- The ten-second forecast must fund the existing area before a gap can
+  -- hold it for up to three seconds. A cached poll cannot extend the window.
+  if sample.objectBudgetKnown==true and sample.objectIncreaseLimited~=true
+   and finite(sample.projectedObjects)and sample.projectedObjects>=used
+   and sample.maximum-sample.projectedObjects>=M.FAR_WARM_SLOT_RESERVE
+   and finite(sample.projectedCommit)and sample.projectedCommit>=M.STREAMING_ADMISSION_MB
+   and sample.commit>=M.STREAMING_ADMISSION_MB and sample.ram>=M.STREAMING_RAM_ADMISSION_MB then
+   ramp.lastFundedFar={owner=g,area=a,generation=g.coverageGeneration,observed=sample.observed}
+  else ramp.lastFundedFar=nil end
+  return false
+ end
+ local funded=ramp.lastFundedFar
+ return funded and funded.owner==g and funded.area==a and funded.generation==g.coverageGeneration
+  and now>=funded.observed and now-funded.observed<3
+end
 local function retainAfterObservationGap(s,ramp,hold,v,now,sample,used,log)
  local g,a,proven,currentPlan=ownedForecastCohort(s,ramp)
  if not currentPlan or g~=hold.owner or a~=hold.area or sample.maximum~=hold.maximum
@@ -1104,6 +1128,7 @@ local function nativeStage(s,v,now,sample,critical,log,far)
  local reusable=valid and qualifiedReusable(sample)
  ramp.nativeValid=valid
  local used=valid and sample.used-(reusable or 0)or 0
+ local heldFar=far and holdFarDuringSampleGap(s,ramp,v,now,sample,valid,used,critical)
  if far and valid and sample.objectFallback~=true and sample.memoryFallback~=true then
   ramp.pressureGrace=nil;ramp.activePriority=nil
  end
@@ -1137,6 +1162,7 @@ local function nativeStage(s,v,now,sample,critical,log,far)
  local cap,allowed,reason=v,true,'selected geometry range'
  local retainedForecast=false
  if v==0 then cap=0
+ elseif heldFar then cap,allowed,reason=ramp.selection,false,'brief resource sample gap; confirmed far foliage retained'
  elseif not valid then cap,allowed,reason=0,false,'native resource sample unavailable or stale'
  elseif far and s.farDistanceInfo and s.farDistanceInfo.available==false then
   cap,allowed,reason=0,false,'far foliage grid pair unavailable; native far ranges retained'
@@ -1239,15 +1265,25 @@ local function nativeStage(s,v,now,sample,critical,log,far)
  -- Global pressure, restoration, priority and exit still stop both kinds.
  local canApply=allowed and not exitRequested(s)
  if not allowed or exitRequested(s)then ramp.largeWarm=nil end
- -- Detailed actor rings are optional after the forest target. Hold only
- -- the NEXT broad stage when its official reserve cannot preserve a
- -- larger forest margin; finish already admitted rows under canApply.
+ -- Keep the larger margin while allocations are moving. Once the queue
+ -- settles after the last write, admit one stage on confirmed spare indices.
+ -- This also works when only the unused array tail is known.
  local forestInfo=s.farDistanceInfo
+ local settledDetail=false
  if not far and allowed and cap>ramp.selection and farRamp and farRamp.selection>0
   and forestInfo and forestInfo.available~=false then
   local projected=sample.projectedObjects
+  local supportRamp=s.supportDistanceRamp
+  local lastLoad=math.max(ramp.lastWriteObserved or -math.huge,ramp.lastAttemptedLoadAt or -math.huge,
+   farRamp.lastWriteObserved or -math.huge,farRamp.lastAttemptedLoadAt or -math.huge,
+   supportRamp and supportRamp.lastWriteObserved or -math.huge,supportRamp and supportRamp.lastAttemptedLoadAt or -math.huge)
+  local spare=sample.maximum-used
+  local projectedSpare=finite(projected)and sample.maximum-projected or -math.huge
+  settledDetail=math.min(spare,projectedSpare)<M.FOREST_DETAIL_SLOT_RESERVE
+   and sample.objectSettled==true and sample.observed-lastLoad>=M.OBJECT_STAGE_SETTLE_SECONDS
+  local reserve=settledDetail and M.SETTLED_DETAIL_SLOT_RESERVE or M.FOREST_DETAIL_SLOT_RESERVE
   if sample.objectBudgetKnown~=true or not finite(projected)or projected<used
-   or sample.maximum-used<M.FOREST_DETAIL_SLOT_RESERVE or sample.maximum-projected<M.FOREST_DETAIL_SLOT_RESERVE then
+   or spare<reserve or projectedSpare<reserve then
    cap,allowed,reason=ramp.selection,false,'detailed geometry increase held to preserve forest object reserve'
    ramp.largeWarm=nil
   end
@@ -1284,7 +1320,7 @@ local function nativeStage(s,v,now,sample,critical,log,far)
    -- A stale completion, unavailable provider, or missing fresh Native sample
    -- keeps the conservative interval and all existing admission guards.
    local settle=M.STAGE_SETTLE_SECONDS
-   if allocationSettledLarge then settle=0 end
+   if allocationSettledLarge or settledDetail then settle=0 end
    local area=far and s.worldDistance and s.worldDistance.treeArea
    local ratio=scales[ramp.selection+2]/scales[ramp.selection+1]
    if far and ratio<=1.5 then settle=M.FAST_STAGE_SETTLE_SECONDS end
@@ -1309,14 +1345,14 @@ local function nativeStage(s,v,now,sample,critical,log,far)
    ramp.stableSince=nil;ramp.lastObservation=nil;ramp.completedAt=nil
   end
  end
- local constrained=v>0 and(not allowed or ramp.selection<v)
  if ramp.reason~=reason or ramp.cap~=cap then
   if (not allowed or cap<v)and v>0 then log((far and'Far foliage protection: selected 'or'World geometry protection: selected ')..scales[v+1]..'x retained; '..reason
    ..'; free indices='..tostring(valid and sample.maximum-used or 'unknown')
    ..(valid and('; tail='..tostring(sample.maximum-sample.used)..'; qualified reusable='..tostring(reusable or 'unknown'))or''))
   elseif ramp.limited and allowed then log(far and'Far foliage protection cleared; fresh staged loading permitted'or'World geometry protection cleared; fresh staged loading permitted')end
  end
- ramp.reason=reason;ramp.cap=cap;ramp.canIncrease=allowed;ramp.canApply=canApply;ramp.limited=v>0 and(not allowed or cap<v)
+ ramp.reason=reason;ramp.cap=cap;ramp.canIncrease=allowed;ramp.canApply=canApply
+ ramp.limited=v>0 and ramp.selection<v and(not allowed or cap<v)
  return ramp.selection
 end
 local function summarize(g,requested,farRequested)
@@ -1326,17 +1362,34 @@ local function summarize(g,requested,farRequested)
   local name='wp.Runtime.LoadingRange'..suffix
   local target=rowStage(g,suffix,requested,farRequested)
   if target==0 and g.original[name]==nil and not(g.foreign and g.foreign[name])or target>0 and g.applied[name]==target then
-   count=count+1;effective=effective and math.min(effective,target)or target
+   count=count+1
+   if not farGrids[suffix]and not supportCaps[suffix]then
+    effective=effective and math.min(effective,target)or target
+   end
   end
  end
  if g.treeAreaCounted then
   local area=g.treeArea
   if sourcesComplete(g,farRequested)then
-   count=count+1;effective=effective and math.min(effective,farRequested)or farRequested
+   count=count+1
   end
  end
  g.verifiedCount=count;g.effective=effective or 0
 end
+local limitKinds={
+ ['geometry object reserve; native ranges requested']=1,
+ ['geometry allocation forecast; waiting for settled object recovery']=1,
+ ['forecast object recovery; reduced forest distance retained']=1,
+ ['geometry projected object admission; current distance retained']=1,
+ ['geometry learned object ceiling; lower sustainable stage retained']=1,
+ ['detailed geometry increase held to preserve forest object reserve']=1,
+ ['streaming memory reserve; selected distance retained']=2,
+ ['forecast commit recovery; reduced forest distance retained']=2,
+ ['geometry increase reserve gated; selected distance retained']=2,
+ ['requested far foliage has priority over optional detailed geometry']=3,
+ ['bounded ground support has priority over optional detailed geometry']=3,
+ ['geometry allocation queue settling before large radius increase']=3
+}
 local function status(s,selected,requested,limited,g)
  -- Reuse one status object. Verified-grid aggregation belongs to the bounded
  -- application pass, not every high-frequency flight callback.
@@ -1353,15 +1406,17 @@ local function status(s,selected,requested,limited,g)
  local restoring=s.renderRestorePending==true or(requested==0 and(not g or(g.farSelection or 0)==0)and g~=nil and g.pending==true)
  local cap=scales[(ramp and ramp.cap or selected)+1]
  limited=selected>0 and(limited==true or farRamp and farRamp.limited==true)or false
+ local limitKind=limited and (ramp and ramp.limited and limitKinds[ramp.reason]
+  or farRamp and farRamp.limited and limitKinds[farRamp.reason]or 0)or 0
  if value.selected~=selected or value.requested~=requested or value.effective~=effective
-  or value.grids~=count or value.limited~=limited or value.pending~=pending or value.restoring~=restoring
+  or value.grids~=count or value.limited~=limited or value.pending~=pending or value.restoring~=restoring or value.limitKind~=limitKind
   or value.total~=gridCount(g)or value.treeRevision~=(g and g.trees and g.trees.revision or 0)or value.treeGridState~=(g and g.treeGridState or 0)
   or value.farRevision~=(g and g.distantTrees and g.distantTrees.revision or 0)
   or value.cap~=cap or value.renderRevision~=(s.renderDistanceStatus and s.renderDistanceStatus.revision or 0)then
   value.revision=value.revision+1
  end
  value.selected=selected;value.requested=requested;value.effective=effective
- value.multiplier=scales[effective+1];value.grids=count;value.limited=limited;value.pending=pending;value.restoring=restoring
+ value.multiplier=scales[effective+1];value.grids=count;value.limited=limited;value.pending=pending;value.restoring=restoring;value.limitKind=limitKind
  value.cap=cap;value.total=gridCount(g);value.trees=g and g.trees;value.treeRevision=g and g.trees and g.trees.revision or 0;value.treeGridState=g and g.treeGridState or 0
  value.distantTrees=g and g.distantTrees;value.farRevision=g and g.distantTrees and g.distantTrees.revision or 0
  value.render=s.renderDistanceStatus;value.renderRevision=s.renderDistanceStatus and s.renderDistanceStatus.revision or 0
@@ -1393,7 +1448,7 @@ function M.feedback(s,selected)
  local treeKnown=trees and trees.available==true and finite(trees.multiplier)and trees.multiplier>0 and trees.multiplier<=10
  local known=render and render.available==true and finite(render.multiplier)and render.multiplier>0 and render.multiplier<=10
  return {active=true,selected=selected,requested=index(value and value.requested),effective=index(value and value.effective),
-  grids=count,total=total,limited=value and value.limited==true or false,pending=not value or value.pending==true,
+  grids=count,total=total,limited=value and value.limited==true or false,limitKind=value and value.limitKind or 0,pending=not value or value.pending==true,
   restoring=value and value.restoring==true or false,cap=cap,renderKnown=known==true,
   renderMilli=known and math.max(1,math.floor(render.multiplier*1000+.5))or 0,
   renderState=render and render.state or 0,renderClamped=render and render.clamped==true or false,
@@ -1422,11 +1477,15 @@ function M.encodeFeedback(value,sequence)
   or not finite(value.farState)or value.farState%1~=0 or value.farState<0 or value.farState>4
   or value.farKnown~=(value.farMilli>0)or value.farKnown~=(value.farState==1 or value.farState==2)
   or value.farClamped and not value.farKnown then return nil end
- return string.format('ZFPVWD4 %.0f %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %.0f\n',sequence,value.active and 1 or 0,
+ local kind=value.limitKind or 0
+ if not finite(kind)or kind%1~=0 or kind<0 or kind>3 or kind>0 and(not value.active or not value.limited)then return nil end
+ local fields=string.format('%.0f %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d',sequence,value.active and 1 or 0,
   value.selected,value.requested,value.effective,value.grids,value.total,value.limited and 1 or 0,value.pending and 1 or 0,
   value.restoring and 1 or 0,value.cap,value.renderKnown and 1 or 0,value.renderMilli,value.renderState,value.renderClamped and 1 or 0,
   value.treeKnown and 1 or 0,value.treeMilli,value.treeState,value.treeClamped and 1 or 0,value.treeGridState,
-  value.farKnown and 1 or 0,value.farMilli,value.farState,value.farClamped and 1 or 0,sequence)
+  value.farKnown and 1 or 0,value.farMilli,value.farState,value.farClamped and 1 or 0)
+ if kind>0 then return string.format('ZFPVWD5 %s %d %.0f\n',fields,kind,sequence)end
+ return string.format('ZFPVWD4 %s %.0f\n',fields,sequence)
 end
 function M.publishFeedback(root,s,selected,now)
  if type(root)~='string'or not finite(now)then return false end

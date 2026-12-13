@@ -60,7 +60,7 @@ inline action_bindings::Capture bindingCapture;
 inline const action_bindings::Sample* currentInput=nullptr;
 inline bool headlessCapture=false,headlessCalibration=false;
 inline std::wstring statusText;
-inline void setStatus(const wchar_t* text){statusText=language::tr(text?text:L"");if(status)SetWindowTextW(status,text?text:L"");}
+inline void setStatus(const wchar_t* text){statusText=language::tr(text?text:L"");if(status)SetWindowTextW(status,statusText.c_str());}
 inline bool capturing(){return captureRow>=0;}
 inline int bindingPage(int){return 9;}
 inline void cancelBindingCapture(const wchar_t* message=nullptr);
@@ -72,7 +72,7 @@ inline HWND actionModeBoxes[action_bindings::actionCount]{};
 inline HWND sectionBox=nullptr;
 inline bool menuHoldOwned=false;
 inline int lastMenuMode=0;
-inline HWND noiseStyleBox=nullptr,anomalyStyleBox=nullptr,visionModeBox=nullptr,experimentFlags[8]{},pageTitle=nullptr,pageIntro=nullptr;
+inline HWND noiseStyleBox=nullptr,anomalyStyleBox=nullptr,visionModeBox=nullptr,experimentFlags[10]{},pageTitle=nullptr,pageIntro=nullptr;
 inline HWND navigation[5]{};
 inline const wchar_t* groupNames[]={L"Полёт",L"Изображение",L"Оснащение",L"Мир и связь",L"Настройки"};
 inline const int groupSections[5][4]={{0,12,-1,-1},{2,3,-1,-1},{8,6,7,-1},{4,13,5,14},{10,1,9,11}};
@@ -198,12 +198,12 @@ inline bool aircraftControlVisible(HWND child);
 inline void selectPage(int page){
     if(page!=currentPage)cancelBindingCapture();
     currentPage=std::clamp(page,0,14);currentGroup=groupOf(currentPage);
-    if(sectionBox){SendMessageW(sectionBox,CB_RESETCONTENT,0,0);for(const auto section:groupSections[currentGroup])if(section>=0){const auto i=SendMessageW(sectionBox,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(pageNames[section]));SendMessageW(sectionBox,CB_SETITEMDATA,i,section);if(section==currentPage)SendMessageW(sectionBox,CB_SETCURSEL,i,0);}}
+    if(sectionBox){SendMessageW(sectionBox,CB_RESETCONTENT,0,0);for(const auto section:groupSections[currentGroup])if(section>=0){const auto i=language::message(sectionBox,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(pageNames[section]));SendMessageW(sectionBox,CB_SETITEMDATA,i,section);if(section==currentPage)SendMessageW(sectionBox,CB_SETCURSEL,i,0);}}
     for(const auto& item:pageControls)ShowWindow(item.first,(item.second<0||item.second==currentPage)&&aircraftControlVisible(item.first)?SW_SHOW:SW_HIDE);
     for(const auto child:advancedControls)ShowWindow(child,currentPage==4&&advancedWorld?SW_SHOW:SW_HIDE);
     if(captureCancel)ShowWindow(captureCancel,currentPage==9&&capturing()?SW_SHOW:SW_HIDE);
     refreshWeaponControls();
-    SetWindowTextW(pageTitle,pageNames[currentPage]);SetWindowTextW(pageIntro,pageIntros[currentPage]);
+    language::set(pageTitle,pageNames[currentPage]);language::set(pageIntro,pageIntros[currentPage]);
     for(const auto button:navigation)InvalidateRect(button,nullptr,TRUE);
 }
 inline bool parseChoice(std::istream& f,int maximum,int& result){
@@ -237,10 +237,12 @@ inline action_bindings::Sample sampleSettingsHardware(){
     if(!sample.controller.connected&&controllers::requested.load()==0){const auto live=controllers::live();if(selectedDeviceMatches(live.device)&&action_bindings::fresh(live,GetTickCount64()))sample.controller=live;}
     return sample;
 }
-inline bool parseExperimentSettings(std::istream& f,std::array<int,9>& result){
-    int version=0;std::array<int,9> values{};std::string extra;
+inline bool parseExperimentSettings(std::istream& f,std::array<int,11>& result){
+    int version=0;std::array<int,11> values{};std::string extra;
     if(!(f>>version)||version!=1)return false;
-    for(auto& value:values)if(!(f>>value))return false;
+    for(size_t i=0;i<9;++i)if(!(f>>values[i]))return false;
+    f>>std::ws;
+    if(!f.eof()&&!(f>>values[9]>>values[10]))return false;
     if(values[0]<0||values[0]>4)return false;
     for(size_t i=1;i<values.size();++i)if(values[i]!=0&&values[i]!=1)return false;
     if(f>>extra)return false;
@@ -253,10 +255,10 @@ inline void refreshObjectLimit(){
     const auto setting=objectLimit::read(enginePath());
     const auto text=std::to_wstring(setting.ok&&setting.hasValue?setting.value:objectLimit::suggested);
     SetWindowTextW(objectLimitBox,text.c_str());
-    SetWindowTextW(objectLimitStatus,setting.ok?(setting.hasValue?
-        L"В Engine.ini сохранён пользовательский лимит. Это не проверка текущего лимита игры.":
+    SetWindowTextW(objectLimitStatus,language::tr(setting.ok?(setting.hasValue?
+        L"Показано значение из Engine.ini. Игра читает его при запуске.":
         L"В Engine.ini лимит не задан. Число в поле — пример; нажмите сохранить для изменения."):
-        L"Не удалось прочитать лимит из Engine.ini. Другие настройки не изменены.");
+        L"Не удалось прочитать лимит из Engine.ini."));
 }
 inline ULONGLONG nextDeviceRefresh=0;
 inline void refreshDevices(){
@@ -345,21 +347,25 @@ inline std::wstring distanceFeedbackText(const worldDistanceStatus::Reader& read
     if(!value.active)return text+language::tr(L"Настройка применяется во время FPV.");
     if(value.selected!=selected)return text+language::tr(L"Ожидается применение выбранной настройки.");
     const bool partial=value.grids<value.total&&(value.requested>0||value.restoring);
-    text+=language::tr(L"Дальность мира: ");text+=factors[partial?value.requested:value.effective];
+    text+=language::tr(L"Детальная геометрия: ");text+=factors[partial?value.requested:value.effective];
     text+=L" · ";text+=std::to_wstring(value.grids)+L"/"+std::to_wstring(value.total);text+=L"\n";
     text+=language::tr(L"Ближние деревья: ");
-    if(value.treeKnown){text+=renderFactorText(value.treeMilli);if(value.treeClamped)text+=language::tr(L" (предел)");else if(value.treeState==2)text+=language::tr(L" (память)");}
+    if(value.treeKnown){text+=renderFactorText(value.treeMilli);if(value.treeClamped)text+=language::tr(L" (предел)");else if(value.treeState==2)text+=language::tr(L" (ограничено)");}
     else text+=language::tr(value.treeState==3?L"ожидается подтверждение":value.treeState==4?L"внешняя настройка":L"нет данных");
     text+=L"\n";
     text+=language::tr(L"Дальние деревья: ");
-    if(value.farKnown){text+=renderFactorText(value.farMilli);if(value.farClamped)text+=language::tr(L" (предел)");else if(value.farState==2)text+=language::tr(L" (память)");}
+    if(value.farKnown){text+=renderFactorText(value.farMilli);if(value.farClamped)text+=language::tr(L" (предел)");else if(value.farState==2)text+=language::tr(L" (ограничено)");}
     else text+=language::tr(value.farState==3?L"ожидается подтверждение":value.farState==4?L"внешняя настройка":L"нет данных");
     text+=L"\n";
     text+=language::tr(L"Загруженные объекты: ");
-    if(value.renderKnown){text+=renderFactorText(value.renderMilli);if(value.renderClamped)text+=language::tr(L" (предел)");else if(value.renderState==2)text+=language::tr(L" (память)");}
+    if(value.renderKnown){text+=renderFactorText(value.renderMilli);if(value.renderClamped)text+=language::tr(L" (предел)");else if(value.renderState==2)text+=language::tr(L" (ограничено)");}
     else text+=language::tr(value.renderState==3?L"ожидается подтверждение":value.renderState==4?L"внешняя настройка":L"нет данных");
     if(value.restoring)text+=L"\n"+std::wstring(language::tr(L"Возвращается исходная дальность."));
-    else if(value.limited)text+=L"\n"+std::wstring(language::tr(L"Увеличение ограничено защитой памяти."));
+    else if(value.limited){
+        const wchar_t* limits[]={L"Увеличение дальности временно ограничено.",L"Не хватает свободных мест для объектов мира.",
+            L"Увеличение ограничено защитой памяти.",L"Ожидается завершение загрузки мира."};
+        text+=L"\n"+std::wstring(language::tr(limits[value.limitKind]));
+    }
     else if(value.pending)text+=L"\n"+std::wstring(language::tr(L"Постепенная загрузка; дождитесь подтверждения."));
     return text;
 }
@@ -462,7 +468,7 @@ inline bool assignBinding(int row,unsigned code){
     if(code)for(size_t i=0;i<bindingCodes.size();++i)if(static_cast<int>(i)!=row&&bindingCodes[i]==code){
         setStatus(L"Эта кнопка уже назначена другому действию. Выберите другую.");return false;}
     auto candidate=bindingCodes;candidate[row]=code;std::string saved;for(const auto value:candidate)saved+=(saved.empty()?"":" ")+std::to_string(value);
-    if(!savePreference(L"bindings.txt",saved)){setStatus(L"Не удалось сохранить calibration.lua.");return false;}
+    if(!savePreference(L"bindings.txt",saved)){setStatus(L"Не удалось сохранить назначение кнопки.");return false;}
     bindingCodes=candidate;bindingsLoaded=true;bindingsDirty=true;refreshBindingLabels();
     send("bindingsreload 1");return true;
 }
@@ -721,7 +727,9 @@ inline bool applyObjectLimit(int value,bool reset){
     const auto result=reset?objectLimit::reset(enginePath()):objectLimit::set(enginePath(),value);
     if(!result.ok){setStatus(L"Не удалось изменить Engine.ini. Подробности — в журнале программы ввода.");return false;}
     refreshObjectLimit();const auto message=reset?L"Пользовательский лимит удалён. Перезапустите игру для возврата её настроек.":L"Лимит сохранён в Engine.ini. Перезапустите игру.";
-    SetWindowTextW(objectLimitStatus,message);setStatus(message);return true;
+    if(objectLimitStatus&&window&&IsWindowVisible(window))language::set(objectLimitStatus,message);
+    else setStatus(message);
+    return true;
 }
 inline void moveSlider(HWND handle,UINT event){
     auto item=sliderSetting(handle);if(!item)return;
@@ -819,7 +827,7 @@ inline LRESULT CALLBACK proc(HWND h,UINT message,WPARAM wp,LPARAM lp){
         if(LOWORD(wp)==185){cancelBindingCapture();assignBinding(7,0);return 0;}
         if(LOWORD(wp)==168){cancelBindingCapture(L"Назначение отменено. Прежняя кнопка сохранена.");return 0;}
         if(LOWORD(wp)==149){advancedWorld=!advancedWorld;selectPage(currentPage);return 0;}
-        if(LOWORD(wp)>=131&&LOWORD(wp)<=138){
+        if((LOWORD(wp)>=131&&LOWORD(wp)<=138)||LOWORD(wp)==201||LOWORD(wp)==202){
             send(experimentCommand());return 0;
         }
         if(LOWORD(wp)==126){
@@ -843,7 +851,7 @@ inline LRESULT CALLBACK proc(HWND h,UINT message,WPARAM wp,LPARAM lp){
             const bool reset=LOWORD(wp)==124;int value=0;wchar_t text[64]{};
             if(!reset){
                 GetWindowTextW(objectLimitBox,text,64);
-                if(GetWindowTextLengthW(objectLimitBox)>=64||!objectLimit::parse(text,value)){SetWindowTextW(objectLimitStatus,L"Введите целое число от 1 до 2147483647, без разделителей.");return 0;}
+                if(GetWindowTextLengthW(objectLimitBox)>=64||!objectLimit::parse(text,value)){SetWindowTextW(objectLimitStatus,language::tr(L"Введите целое число от 1 до 2147483647, без разделителей."));return 0;}
             }
             applyObjectLimit(value,reset);return 0;
         }
@@ -899,7 +907,7 @@ inline void create(){
         for(const auto value:values)SendMessageW(h,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(value));SendMessageW(h,CB_SETCURSEL,0,0);return h;};
     const auto option=[](int index,const wchar_t* text,int y){
         const int ids[]={107,108,109,147};worldOptions[index]=control(L"BUTTON",text,BS_AUTOCHECKBOX|WS_TABSTOP,178,y,474,30,ids[index]);};
-    const auto flag=[](int index,const wchar_t* text,int y){experimentFlags[index]=control(L"BUTTON",text,BS_AUTOCHECKBOX|WS_TABSTOP,178,y,474,30,131+index);};
+    const auto flag=[](int index,const wchar_t* text,int y){experimentFlags[index]=control(L"BUTTON",text,BS_AUTOCHECKBOX|WS_TABSTOP,178,y,474,30,index<8?131+index:193+index);};
     buildingPage=0;
     label(L"Режим полёта",104);modeBox=combo(132,116,{L"Acro",L"Angle",L"3D"});
     label(L"Angle выравнивает; Acro — свободное вращение; 3D — обратная тяга.\nСмена режима или батареи завершает полёт.",172,40);
@@ -946,20 +954,20 @@ inline void create(){
     control(L"BUTTON",L"Установить погоду",WS_TABSTOP,426,205,226,30,102);
     option(0,L"Сильно замедлить мир в FPV",246);
     distanceBox=slider(L"Дальность прорисовки",292,122,0,6,1);
-    label(L"Увеличивает дальность геометрии мира при доступной памяти.\nПосле FPV возвращается исходная дальность.",352,40);
+    label(L"Дальность растёт поэтапно при наличии памяти и свободных мест для объектов. После FPV возвращается исходная дальность.",352,40);
     distanceStatus=label(L"Нет свежих данных о дальности.",403,124);
     buildingPage=10;
-    volume=slider(L"Громкость дрона",284,104,droneAudio::volume.load(),100,100);
-    label(L"Профиль звука дрона",340);
-    soundProfileBox=combo(366,198,{L"Стандартный",L"Лёгкий / высокие обороты",L"Тяжёлый / низкие обороты"});
+    volume=slider(L"Громкость дрона",251,104,droneAudio::volume.load(),100,100);
+    label(L"Профиль звука дрона",310);
+    soundProfileBox=combo(332,198,{L"Стандартный",L"Лёгкий / высокие обороты",L"Тяжёлый / низкие обороты"});
     SendMessageW(soundProfileBox,CB_SETCURSEL,droneAudio::soundProfile.load(),0);
-    label(L"Лимит объектов всей игры",410);
-    objectLimitBox=control(L"EDIT",L"",ES_NUMBER|ES_AUTOHSCROLL|WS_BORDER|WS_TABSTOP,178,446,142,28,125);SendMessageW(objectLimitBox,EM_SETLIMITTEXT,64,0);
-    control(L"BUTTON",L"Сохранить лимит",WS_TABSTOP,332,444,170,32,123);control(L"BUTTON",L"По умолчанию",WS_TABSTOP,514,444,138,32,124);
-    objectLimitStatus=label(L"",485,34);
-    label(L"Лимит объектов всей игры. Изменение требует перезапуска; слишком низкий лимит может вызвать вылет.",525,34);
-    option(2,L"Неуязвимость персонажа",565);
-    label(L"Защищает игрока. Прочность дрона настраивается отдельно.",604,30);
+    label(L"Лимит объектов всей игры",368);
+    objectLimitBox=control(L"EDIT",L"",ES_NUMBER|ES_AUTOHSCROLL|WS_BORDER|WS_TABSTOP,178,393,142,28,125);SendMessageW(objectLimitBox,EM_SETLIMITTEXT,64,0);
+    control(L"BUTTON",L"Сохранить лимит",WS_TABSTOP,332,391,170,32,123);control(L"BUTTON",L"По умолчанию",WS_TABSTOP,514,391,138,32,124);
+    objectLimitStatus=label(L"",429,34);
+    label(L"Изменение лимита требует перезапуска игры. Слишком низкий лимит может вызвать вылет.",466,34);
+    option(2,L"Неуязвимость персонажа",505);
+    label(L"Защищает игрока. Прочность дрона настраивается отдельно.",539,30);
     buildingPage=5;
     signalBox=control(L"BUTTON",L"Симуляция радиосигнала",BS_AUTOCHECKBOX|WS_TABSTOP,178,104,474,30,126);
     label(L"Дальность до потери сигнала, м (50–20000)",147);
@@ -972,21 +980,23 @@ inline void create(){
     label(L"2× — обычное затухание; 0 выключает затухание.\nПри 0% сигнала моторы выключаются, дрон падает.\nЭти настройки имитируют радиосвязь в игре.",488,62);
     buildingPage=6;
     flag(1,L"Сканировать NPC и мутантов",110);flag(2,L"Сканировать аномалии",154);
-    label(L"Рамки и расстояние в FPV, как у сканирования биноклем.\nБелые — персонажи, красные — мутанты, жёлтые — аномалии.\nРаботает с загруженными объектами в пределах 300 м.\nАртефакты отмечаются отдельным детектором.",207,98);
+    label(L"Метки и расстояние до загруженных целей в пределах 300 м.\nКрасные — враждебные, зелёные — дружественные, светлые — нейтральные, серые — с неизвестным отношением.\nАномалии отмечаются жёлтым. Артефакты ищет отдельный детектор.",207,112);
     flag(7,L"Детектор артефактов на дроне",331);
     artifactRange=slider(L"Расстояние для сбора артефакта",384,151,3,20,2,1);
     label(L"Детектор показывает артефакты в пределах 100 м.\nПодлетите на выбранное расстояние и нажмите кнопку сбора.\nСбор доступен в FPV с включённым детектором.",451,55);
     buildingPage=7;
     flag(3,L"Прочность дрона: весь урон и 100 HP",110);
     flag(4,L"NPC и мутанты замечают и атакуют дрон",155);flag(6,L"Аномалии повреждают дрон",200);
-    impactMultiplierBox=slider(L"Множитель урона от столкновений",263,143,2);
-    label(L"Прочность выключена — весь урон дрону отключён.\nПри включённой прочности: 0 выключает урон от ударов; 2× — обычный урон.\nРеакция врагов и урон аномалий настраиваются отдельно.",331,82);
-    anomalyDamageMultiplierBox=slider(L"Множитель урона от аномалий",457,199,1);
-    label(L"1× — обычный урон; 0 выключает урон аномалий дрону.",523,35);
+    flag(8,L"Урон от радиации",238);
+    flag(9,L"Эффекты радиации и треск счётчика",276);
+    impactMultiplierBox=slider(L"Множитель урона от столкновений",330,143,2);
+    label(L"Прочность выключена — весь урон дрону отключён.\nПри включённой прочности: 0 выключает урон от ударов; 2× — обычный урон.\nРеакция врагов и урон аномалий настраиваются отдельно.",391,82);
+    anomalyDamageMultiplierBox=slider(L"Множитель урона от аномалий",498,199,1);
+    label(L"1× — обычный урон; 0 выключает урон аномалий дрону.",559,35);
     buildingPage=8;
     label(L"Тип вооружения",104);weaponModeBox=combo(131,171,{L"Без вооружения",L"Камикадзе",L"Сброс гранат",L"Сброс + камикадзе"});
     const auto kamikazeFirst=pageControls.size();
-    label(L"Взрыв требует удар по поверхности быстрее заданного порога.\nСкольжение вдоль поверхности безопасно.\nСмена вооружения завершает полёт; войдите в FPV снова.",172,60);
+    label(L"Взрыв от удара срабатывает выше заданного порога.\nПролёт сквозь стены отключает удар и взрыв.\nПосле смены вооружения войдите в FPV снова.",172,60);
     weaponPower=slider(L"Мощность взрыва камикадзе",240,172,1,20,4,1);
     weaponImpact=slider(L"Минимальная скорость удара / км/ч",304,180,30,150,1,5);
     markWeaponControls(kamikazeFirst,1);const auto grenadeFirst=pageControls.size();
@@ -1029,9 +1039,9 @@ inline void refreshPreferences(){
         SendMessageW(flashlightPermission,BM_SETCHECK,light?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(cameraDownPermission,BM_SETCHECK,down?BST_CHECKED:BST_UNCHECKED,0);}
     {int value=0;std::ifstream f(root/L"world-distance.txt");parseChoice(f,6,value);setSliderValue(distanceBox,value);}
     choice(L"anomaly-noise-style.txt",anomalyStyleBox,5);
-    std::array<int,9> experiments{};{std::ifstream f(root/L"experiment-settings.txt");parseExperimentSettings(f,experiments);}
+    std::array<int,11> experiments{};{std::ifstream f(root/L"experiment-settings.txt");parseExperimentSettings(f,experiments);}
     SendMessageW(noiseStyleBox,CB_SETCURSEL,experiments[0],0);
-    for(size_t i=0;i<8;++i)SendMessageW(experimentFlags[i],BM_SETCHECK,experiments[i+1]?BST_CHECKED:BST_UNCHECKED,0);
+    for(size_t i=0;i<10;++i)SendMessageW(experimentFlags[i],BM_SETCHECK,experiments[i+1]?BST_CHECKED:BST_UNCHECKED,0);
     {int on=0,range=1500;double multiplier=2;std::ifstream f(root/L"signal-settings.txt");parseSignalSettings(f,on,range,multiplier);
         SendMessageW(signalBox,BM_SETCHECK,on?BST_CHECKED:BST_UNCHECKED,0);SetWindowTextW(signalRange,std::to_wstring(range).c_str());
         setSliderValue(signalMultiplierBox,multiplier);}
@@ -1130,15 +1140,19 @@ inline void pump(bool gameFocus,const action_bindings::Sample* supplied=nullptr,
     if(pending){
         std::ifstream in(root/L"environment-response.txt");ULONGLONG id=0;std::string result,code;in>>id>>result>>code;
         if(id==pending&&(result=="sent"||result=="error")){
-            const wchar_t* text=result=="sent"?L"Команда передана игре.":L"Не применено. Подробности в UE4SS.log.";
-            if(code=="fpv_required")text=L"Сбор доступен во время полёта FPV.";
+            const wchar_t* text=result=="sent"?L"Игра подтвердила команду.":L"Не применено. Подробности в UE4SS.log.";
+            if(code=="god_on")text=L"Неуязвимость персонажа включена.";
+            else if(code=="god_off")text=L"Неуязвимость персонажа выключена.";
+            else if(code=="noclip_reenter")text=L"Пролёт сквозь стены изменён. Войдите в FPV снова.";
+            else if(code=="fpv_required")text=L"Сбор доступен во время полёта FPV.";
             else if(code=="detector_required")text=L"Включите детектор артефактов.";
             else if(code=="artifact_missing")text=L"Поблизости нет доступного артефакта.";
             else if(code=="artifact_too_far")text=L"Подлетите к артефакту на выбранное расстояние сбора.";
             else if(code=="pickup_unavailable"||code=="pickup_failed")text=L"Не удалось собрать артефакт. Подробности в UE4SS.log.";
             else if(code=="artifact_collected")text=L"Артефакт собран.";
             else if(code=="artifact_collecting")text=L"Артефакт собирается. Дождитесь завершения.";
-            setStatus(text);pending=0;
+            if(!calibrationState&&!capturing())setStatus(text);
+            pending=0;
         }
         // A slow game callback is not an acknowledgement. Keep the exact
         // entered request until its reply arrives; advancing here can replace

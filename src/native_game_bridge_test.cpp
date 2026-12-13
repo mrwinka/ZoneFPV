@@ -124,6 +124,33 @@ int main() {
     State rejected;rejected.guid=11;
     for (unsigned guid:{11u,0xffffffffu,0xfffffff0u,0x08000000u}) rememberIncomingAttacker(rejected,guid);
     assert(rejected.attackerCount==0);
+    releaseReceiver(state,receiveCore);
+    struct alignas(8) PawnIdentity {
+        std::uintptr_t vtable=0x100000;std::uint32_t flags=0;std::int32_t index=9;
+        std::uintptr_t klass=0x200000;std::uint64_t name=77;
+    } radiationPawn;
+    radiationState=State{};
+    radiationState.core=reinterpret_cast<std::uintptr_t>(&player);
+    radiationState.pawn=reinterpret_cast<std::uintptr_t>(&radiationPawn);
+    radiationState.guid=player.guid;radiationState.radiationSource=17;
+    radiationState.refreshed=GetTickCount64();
+    assert(objectIdentity(radiationState.pawn,radiationState.identity));
+    radiationCore.store(radiationState.core);
+    const auto priorCalls=originalCalls.load();
+    auto radiation=attack(200,17);
+    invoke(&player,radiation.data(),22);
+    assert(originalCalls.load()==priorCalls && radiationState.incoming==1 && radiationState.total==200 && state.hits==0);
+    invoke(&player,bullet.data(),23);
+    invoke(&other,radiation.data(),24);
+    assert(originalCalls.load()==priorCalls+2 && radiationState.incoming==1);
+    ++radiationPawn.index;
+    invoke(&player,radiation.data(),25);
+    assert(originalCalls.load()==priorCalls+3 && radiationState.incoming==1);
+    --radiationPawn.index;
+    releaseReceiver(radiationState,radiationCore);
+    invoke(&player,radiation.data(),26);
+    assert(originalCalls.load()==priorCalls+4 && radiationState.incoming==1);
+    std::puts("PASS FPV radiation protection blocks the exact source and current player only");
     assert(MH_DisableHook(reinterpret_cast<void*>(&nativeFixture))==MH_OK);
     assert(MH_RemoveHook(reinterpret_cast<void*>(&nativeFixture))==MH_OK);
     assert(MH_CreateHook(reinterpret_cast<void*>(&scalarFixture),reinterpret_cast<void*>(&scalarHook),

@@ -32,8 +32,8 @@ struct Session {
     Identity world,actor,component,manager,pcm,controller;
     std::array<Identity,12> actorChain{},pcmChain{},controllerChain{};
     unsigned actorDepth=0,pcmDepth=0,controllerDepth=0,count=0;
-    std::array<Target,2> targets{};
-    Address array=0;std::int32_t arrayCount=0;std::array<unsigned,2> rows{};
+    std::array<Target,4> targets{};
+    Address array=0;std::int32_t arrayCount=0;std::array<unsigned,4> rows{};
 };
 // Every published word is atomic: a revoked/replaced snapshot is never raced
 // through a non-atomic C++ object, even when a foreign thread enters the hook.
@@ -46,14 +46,14 @@ struct AtomicIdentity {
 struct AtomicSession {
     std::atomic<std::uint64_t> generation{0},token{0};std::atomic<ULONGLONG> refreshed{0};
     std::atomic<DWORD> pid{0},thread{0};std::atomic<unsigned> count{0},actorDepth{0},pcmDepth{0},controllerDepth{0};
-    std::atomic<Address> array{0};std::atomic<std::int32_t> arrayCount{0};std::array<std::atomic<unsigned>,2> rows{};
+    std::atomic<Address> array{0};std::atomic<std::int32_t> arrayCount{0};std::array<std::atomic<unsigned>,4> rows{};
     AtomicIdentity world,actor,component,manager,pcm,controller;
     std::array<AtomicIdentity,12> actorChain{},pcmChain{},controllerChain{};
-    std::array<AtomicIdentity,2> mids{},assets{},packages{};
+    std::array<AtomicIdentity,4> mids{},assets{},packages{};
 } quick;
 struct Counters {
     std::atomic<std::uint64_t> matched{0},suppressed{0},invalid{0},expired{0},threadRejected{0};
-    std::atomic<unsigned> seenMask{0};std::array<std::atomic<std::uint32_t>,2> last{};
+    std::atomic<unsigned> seenMask{0};std::array<std::atomic<std::uint32_t>,4> last{};
     void reset() {matched=0;suppressed=0;invalid=0;expired=0;threadRejected=0;seenMask=0;for(auto& x:last)x=0;}
 } counters;
 HMODULE dllModule=nullptr;Consumer original=nullptr;SRWLOCK stateLock=SRWLOCK_INIT;
@@ -141,7 +141,7 @@ bool member(const Session& s) {
 }
 bool reject(unsigned code,unsigned* why) {if(why)*why=code;return false;}
 bool valid(const Session& s,unsigned* why=nullptr) {
-    if(s.count<1||s.count>2||s.pid!=GetCurrentProcessId())return reject(25,why);
+    if(s.count<1||s.count>4||s.pid!=GetCurrentProcessId())return reject(25,why);
     if(!current(s.world))return reject(11,why);
     if(!current(s.actor))return reject(12,why);
     if(!current(s.component)||s.component.outer!=s.actor.address)return reject(13,why);
@@ -167,7 +167,7 @@ bool valid(const Session& s,unsigned* why=nullptr) {
 }
 bool capture(Session& s,unsigned* why=nullptr) {
     if(why)*why=0;
-    if(s.count<1||s.count>2||!s.token||s.pid!=GetCurrentProcessId())return reject(25,why);
+    if(s.count<1||s.count>4||!s.token||s.pid!=GetCurrentProcessId())return reject(25,why);
     if(!identity(s.world.address,s.world,false))return reject(11,why);
     if(!identity(s.actor.address,s.actor,false))return reject(12,why);
     if(!identity(s.component.address,s.component,false))return reject(13,why);
@@ -195,21 +195,21 @@ void publish(const Session& s) {
     quick.world.store(s.world);quick.actor.store(s.actor);quick.component.store(s.component);quick.manager.store(s.manager);
     quick.pcm.store(s.pcm);quick.controller.store(s.controller);
     quick.actorDepth=s.actorDepth;quick.pcmDepth=s.pcmDepth;quick.controllerDepth=s.controllerDepth;
-    quick.array=s.array;quick.arrayCount=s.arrayCount;for(unsigned i=0;i<2;++i)quick.rows[i]=s.rows[i];
+    quick.array=s.array;quick.arrayCount=s.arrayCount;for(unsigned i=0;i<4;++i)quick.rows[i]=s.rows[i];
     for(unsigned i=0;i<12;++i){quick.actorChain[i].store(s.actorChain[i]);quick.pcmChain[i].store(s.pcmChain[i]);quick.controllerChain[i].store(s.controllerChain[i]);}
-    for(unsigned i=0;i<2;++i){quick.mids[i].store(s.targets[i].mid);quick.assets[i].store(s.targets[i].asset);quick.packages[i].store(s.targets[i].package);}
+    for(unsigned i=0;i<4;++i){quick.mids[i].store(s.targets[i].mid);quick.assets[i].store(s.targets[i].asset);quick.packages[i].store(s.targets[i].package);}
     quick.generation.fetch_add(1);quick.count.store(s.count,std::memory_order_release);
 }
 bool snapshot(Session& s,std::uint64_t& generation) {
     generation=quick.generation.load();if(generation&1)return false;
-    s.count=quick.count.load(std::memory_order_acquire);if(!s.count||s.count>2)return false;
+    s.count=quick.count.load(std::memory_order_acquire);if(!s.count||s.count>4)return false;
     s.token=quick.token.load();s.pid=quick.pid.load();s.thread=quick.thread.load();s.refreshed=quick.refreshed.load();
     s.world=quick.world.load();s.actor=quick.actor.load();s.component=quick.component.load();s.manager=quick.manager.load();
     s.pcm=quick.pcm.load();s.controller=quick.controller.load();
     s.actorDepth=quick.actorDepth.load();s.pcmDepth=quick.pcmDepth.load();s.controllerDepth=quick.controllerDepth.load();
-    s.array=quick.array.load();s.arrayCount=quick.arrayCount.load();for(unsigned i=0;i<2;++i)s.rows[i]=quick.rows[i].load();
+    s.array=quick.array.load();s.arrayCount=quick.arrayCount.load();for(unsigned i=0;i<4;++i)s.rows[i]=quick.rows[i].load();
     for(unsigned i=0;i<12;++i){s.actorChain[i]=quick.actorChain[i].load();s.pcmChain[i]=quick.pcmChain[i].load();s.controllerChain[i]=quick.controllerChain[i].load();}
-    for(unsigned i=0;i<2;++i){s.targets[i].mid=quick.mids[i].load();s.targets[i].asset=quick.assets[i].load();s.targets[i].package=quick.packages[i].load();}
+    for(unsigned i=0;i<4;++i){s.targets[i].mid=quick.mids[i].load();s.targets[i].asset=quick.assets[i].load();s.targets[i].package=quick.packages[i].load();}
     return quick.generation.load()==generation&&quick.count.load()==s.count;
 }
 // No locks, allocation, file I/O, ProcessEvent, engine getters or UObject writes.
@@ -217,7 +217,7 @@ void __fastcall consumerHook(void* interfaceThis,void* view,float weight) {
     const Address adjusted=reinterpret_cast<Address>(interfaceThis);
     const unsigned count=quick.count.load(std::memory_order_acquire);
     int target=-1;
-    if(count<=2&&adjusted>=interfaceOffset)for(unsigned i=0;i<count;++i)
+    if(count<=4&&adjusted>=interfaceOffset)for(unsigned i=0;i<count;++i)
         if(quick.mids[i].address.load()==adjusted-interfaceOffset){target=int(i);break;}
     if(target<0){original(interfaceThis,view,weight);return;}
     counters.matched.fetch_add(1);
@@ -242,7 +242,7 @@ bool parse(FILE* f,Session& s,bool full) {
     if(fscanf_s(f,"%8s %llu %u",magic,unsigned(sizeof magic),&token,&pid)!=3||std::strcmp(magic,"ZFPVS1")||!token||pid!=GetCurrentProcessId())return false;
     s.token=token;s.pid=pid;
     if(full) {
-        if(fscanf_s(f," %llx %llx %llx %llx %u",&w,&a,&c,&m,&n)!=5||n<1||n>2)return false;
+        if(fscanf_s(f," %llx %llx %llx %llx %u",&w,&a,&c,&m,&n)!=5||n<1||n>4)return false;
         s.world.address=Address(w);s.actor.address=Address(a);s.component.address=Address(c);s.manager.address=Address(m);s.count=n;
         for(unsigned i=0;i<n;++i){unsigned long long mid=0,asset=0;if(fscanf_s(f," %llx %llx",&mid,&asset)!=2)return false;s.targets[i].mid.address=Address(mid);s.targets[i].asset.address=Address(asset);}
     }
@@ -303,7 +303,7 @@ void report() {
     if(_wfopen_s(&f,temp.c_str(),L"wb")||!f)return;
     const auto clock=now();const auto stamp=quick.refreshed.load();
     const bool active=quick.count.load()&&clock>=stamp&&clock-stamp<=leaseMs;
-    float last[2]{};for(unsigned i=0;i<2;++i){const auto bits=counters.last[i].load();std::memcpy(&last[i],&bits,4);}
+    float last[4]{};for(unsigned i=0;i<4;++i){const auto bits=counters.last[i].load();std::memcpy(&last[i],&bits,4);}
     const int written=std::fprintf(f,"ZFPVS1 %u %u %lu %llu %llu %llu %llu %llu %llu %u %u %u %.9g %.9g\n",ready?1u:0u,active?1u:0u,
         GetCurrentProcessId(),static_cast<unsigned long long>(state.token),static_cast<unsigned long long>(counters.matched.load()),
         static_cast<unsigned long long>(counters.suppressed.load()),static_cast<unsigned long long>(counters.invalid.load()),

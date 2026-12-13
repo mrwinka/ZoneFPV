@@ -9,6 +9,12 @@ M.needsTargets=modes.needsTargets
 local assetLoader=dofile(here..'asset_loader.lua').new()
 local parts=dofile(here..'vision_parts.lua')
 local surfaces=dofile(here..'thermal_surface.lua')
+local stencilFields=dofile(here..'thermal_stencil_fields.lua')
+local nativeAssets={
+    '/ZoneFPVThermal/Thermal/M_PP_ThermalStencilComposite.M_PP_ThermalStencilComposite',
+    '/ZoneFPVThermal/Thermal/M_ThermalEncoder.M_ThermalEncoder',
+    '/ZoneFPVThermal/Thermal/BP_ThermalRetentionHolder.BP_ThermalRetentionHolder_C',
+}
 local nativeConfig
 local rpcTimingOps={generationBegin=true,generationPrepare=true,generationEnd=true,generationQuarantine=true,
     componentCapture=true,componentCaptureBatch=true,componentFields=true,componentFieldsBatch=true,componentCurrent=true,
@@ -30,7 +36,12 @@ function M.configureThermal(options)
         and type(options.admit)=='function','native thermal scope/resource ports required')
     nativeConfig=options;M.nativeConfigured=true -- configuration only; no loadlib/asset/native call
 end
-function M.dedicated(mode)return nativeConfig~=nil and modes.needsTargets(mode)end
+function M.dedicated(mode,s)
+    return nativeConfig~=nil and modes.needsTargets(mode) and not (s and s.compatibleThermal)
+end
+function M.usesStencil(mode,s)
+    return M.dedicated(mode,s) or modes.needsTargets(mode) and s and s.reflectedThermalRequested
+end
 function M.nativeStatus(s)local g=s and s.vision
     if g and g.native then
         -- A process-reused backend may still describe an older abandoned
@@ -54,7 +65,7 @@ function M.applied(s,mode)
     if not g or g.mode~=mode or g.nativeStopping or g.legacyStopping then return false end
     if g.native then
         local status=g.backendStarted and g.backend and g.backend:status()
-        return status~=nil and status.active==true
+        return status~=nil and status.active==true and status.mode==mode and not status.palettePending
     end
     return g.activeMode==mode and not g.pending
 end
@@ -304,6 +315,27 @@ local function unpin(g)
     if not cameraCurrent(g)then return end
     a:Empty();for i,v in ipairs(kept)do if not cameraCurrent(g)then return end;a[i]=v end
 end
+local function stencilBlendWeight(g,weight)
+    local material=g.reflectedMaterial
+    if not valid(material) then return true end
+    local a=pp(g).WeightedBlendables.Array
+    local entry=g.pins[address(material)]
+    local row=entry and unwrap(a[entry.index])
+    if not row or not same(unwrap(read(row,'Object')),material) then
+        row=nil
+        for i=1,assert(count(a)) do
+            local candidate=unwrap(a[i])
+            if same(unwrap(read(candidate,'Object')),material) then
+                if row then return false end
+                row=candidate
+            end
+        end
+    end
+    if not row then return weight==0 end
+    if not cameraCurrent(g) then return false end
+    row.Weight=weight
+    return read(row,'Weight')==weight
+end
 local prewarmed
 local function dropPrewarm(g)
     if not g then return end
@@ -420,8 +452,9 @@ local function physicalRenderer(g,mesh)
     if read(mesh,'bVisible')==false or read(mesh,'bHiddenInGame')==true
         or read(mesh,'bOnlyOwnerSee')==true or read(mesh,'bRenderInMainPass')==false
         or read(owner,'bHidden')==true then return end
-    local objectRole=g.native and objectName(mesh)or tostring(call(mesh,'GetFullName')or'')
-    local name=objectRole:lower();local role=g.native and nameTokens(objectRole)or nil
+    local stencil=g.native or g.reflectedStencil
+    local objectRole=stencil and objectName(mesh)or tostring(call(mesh,'GetFullName')or'')
+    local name=objectRole:lower();local role=stencil and nameTokens(objectRole)or nil
     -- The actual rejected null slot is under WeaponInHandsMesh/WeaponAttachmentSM.
     -- Weapon optics/cards and direction helpers are outside the living model.
     for _,part in ipairs({'weapon','wpn_','muzzle','laser','fakelightbeam','lookat','gaze','debug','arrow','billboard','collision'})do
@@ -440,7 +473,7 @@ local function physicalRenderer(g,mesh)
     -- Native field tags preserve the groom's own shader and opacity. Admit
     -- only a real GroomComponent with its live asset; a property/name on an
     -- arbitrary PrimitiveComponent cannot establish this renderer type.
-    if g.native then
+    if stencil then
         local groomClass=nativeClass(g,'HairStrandsCore','GroomComponent',mesh)
         if valid(groomClass)and call(mesh,'IsA',groomClass)==true then
             asset=read(mesh,'GroomAsset')
@@ -828,7 +861,11 @@ local function releaseLocalMID(g,material)
     if id then g.localMaterials[id]=nil;g.localMaterialIdentities[id]=nil;g.localMaterialTiers[id]=nil end
     release(g,material)
 end
+local function restoreReflectedFields(g,record)
+    return stencilFields.release(record,function(restoring)return meshCurrent(g,record,restoring)end)
+end
 local function restoreAppearance(g,record)
+    if g.reflectedStencil then return restoreReflectedFields(g,record) end
     if meshCurrent(g,record,true)then
         for slot,original in pairs(record.originals)do
             restoreSlot(g,record,slot,original)
@@ -919,6 +956,13 @@ function M.restore(s)
     -- camera cannot inherit this lease or be blocked by its old failure.
     if not restoreRetryReady(g,'restoreAttempts')then report.pending=true;report.restored=false;return report end
     if not g.legacyCleanupStarted then
+        if g.reflectedMaterial then
+            local ok,removed=pcall(stencilBlendWeight,g,0)
+            if not ok or not removed then
+                g.restoreAttempts=math.min((g.restoreAttempts or 0)+1,1000000)
+                report.pending=true;report.restored=false;return report
+            end
+        end
         g.legacyCleanupStarted=true
         if valid(g.illuminator)then call(g.illuminator,'K2_DestroyActor')end
         if not current()then return revoked()end
@@ -1171,7 +1215,7 @@ local function commit(g,s,texture)
     else set(g,'AutoExposureBias',spec.exposure or 0)end
     local gamma=spec.gamma or 1.1
     set(g,'ColorGamma',{X=gamma,Y=gamma,Z=gamma,W=1})
-    set(g,'BloomIntensity',0);set(g,'MotionBlurAmount',0);set(g,'SceneFringeIntensity',0)
+    set(g,'BloomIntensity',0);set(g,'SceneFringeIntensity',0)
     set(g,'ColorGain',{X=1,Y=1,Z=1,W=1})
     set(g,'ColorGradingIntensity',texture and 1 or 0)
     if texture then set(g,'ColorGradingLUT',texture)end
@@ -1187,18 +1231,44 @@ local function commit(g,s,texture)
     g.committing=false
     g.log('Vision: mode '..g.mode..' committed with '..(texture and 'complete palette' or 'RGB scene'))
 end
+local function commitReflectedStencil(g)
+    local system=load(g,'/Script/Engine.Default__KismetSystemLibrary')
+    assert(call(system,'GetConsoleVariableIntValue','r.CustomDepth')==3,'stencil buffer unavailable')
+    if not g.reflectedMaterial then
+        local base=assert(load(g,nativeAssets[1]),'stencil compositor unavailable')
+        local library=assert(load(g,'/Script/Engine.Default__KismetMaterialLibrary'),'material library unavailable')
+        local material=library:CreateDynamicMaterialInstance(g.world,base,FName('ZoneFPVReflectedThermal'),0)
+        assert(valid(material) and pin(g,material),'stencil compositor retention failed')
+        g.reflectedMaterial=material
+        for name,value in pairs({StencilID=241,VolumeStrength=.35,WorldFloor=.08,WorldCeiling=.5}) do
+            material:SetScalarParameterValue(FName(name),value)
+        end
+    end
+    g.reflectedMaterial:SetScalarParameterValue(FName('ThermalMode'),g.mode)
+    assert(g.reflectedMaterial:K2_GetScalarParameterValue(FName('ThermalMode'))==g.mode,'palette write unacknowledged')
+    assert(stencilBlendWeight(g,1),'stencil compositor blend weight unacknowledged')
+    g.camera.PostProcessBlendWeight=1
+    g.activeMode=g.mode;g.activeSpec=g.spec;g.pending=false
+    g.log('Vision: reflected stencil compositor active (mode '..g.mode..')')
+end
 function M.apply(s,mode,log)
     if not modes.valid(mode)then return false,'invalid vision mode'end
+    local dedicated=M.dedicated(mode,s)
+    local reflected=s.reflectedThermalRequested==true and modes.needsTargets(mode)
     local prior=s.vision
     if prior and prior.native then
-        if prior.mode==mode and not prior.nativeStopping then return true end
         if prior.cleanupDone then s.vision=nil;prior=nil
+        elseif dedicated and prior.mode==mode and not prior.nativeStopping then return true
+        elseif dedicated and not prior.nativeStopping and prior.backendStarted
+            and prior.backend.selectMode and prior.backend:selectMode(mode)then
+            prior.mode=mode;prior.spec=modes.modes[mode]
+            return true
         else
             if not prior.nativeStopping then M.stop(s,'vision mode changed')end
             prior.pendingMode=mode;return true,'native cleanup pending'
         end
     end
-    if prior and(prior.legacyStopping or M.dedicated(mode))then
+    if prior and(prior.legacyStopping or dedicated or (prior.reflectedStencil==true)~=reflected)then
         local report=M.restore(s)
         if s.vision then return false,'owned camera restoration pending'end
         prior=nil
@@ -1217,12 +1287,22 @@ function M.apply(s,mode,log)
         stats={candidates=0,scans=0,components=0,slots=0,rejected=0,reapplied=0,localMIDs=0,attachments=0,lateSlots=0,nullSlots=0,overlays=0}}
     s.vision=g;g.mode=mode;g.spec=modes.modes[mode];g.pending=true;g.lutFailed=false
     g.parts=g.parts or parts.new(g.world,s.pawn,s.camera)
-    if M.dedicated(mode)then
+    if dedicated then
         g.native=true;g.pending=false;g.activeMode=mode;g.activeSpec=g.spec;g.nativeStage='assets';g.assetIndex=1
         g.nativeCameraIdentity=parts.identity(camera);g.nativeActorIdentity=parts.identity(s.camera)
         nativeConfig.activeGeneration=g
         g.log('Vision: dedicated compositor queued; current scene retained until native readiness')
         return true
+    end
+    if reflected then
+        g.reflectedStencil=true
+        local applied,why=pcall(commitReflectedStencil,g)
+        if applied then return true end
+        s.reflectedThermalRequested=nil
+        g.log('Vision: reflected stencil unavailable: '..tostring(why))
+        M.restore(s)
+        if s.vision then return false,'owned camera restoration pending' end
+        return M.apply(s,mode,log)
     end
     local ok,err=pcall(function()
         if g.spec.fusion then commit(g,s,nil);return end
@@ -1253,6 +1333,19 @@ function M.apply(s,mode,log)
         return false,tostring(err)
     end
     return true
+end
+function M.useCompatibleMode(s,mode)
+    local g=s.vision
+    if not g or not g.native or g.mode~=mode or g.nativeStopping then return end
+    local status=M.nativeStatus(s)
+    local failedStartup=status and status.state=='unavailable' and not g.nativeActivated
+    if not failedStartup and not g.cleanupDone then return end
+    -- Retire the native attempt through the same cleanup used on a mode
+    -- change. The reflected palette never shares ownership of its camera row.
+    s.compatibleThermal=true
+    s.reflectedThermalRequested=true
+    g.log('Vision: using compatible thermal rendering: '..tostring(status.reason or status.state))
+    M.apply(s,mode,g.log)
 end
 local function near(s,e)
     local p=s.flight and s.flight.p;local q=e.position
@@ -1854,7 +1947,7 @@ local function inspectMesh(g,job,mesh,attachment,bodyOnly,capacityCandidate)
     if not asset or read(job.entry.actor,'bHidden')==true or (g.rejectedMeshes[id]or -math.huge)>g.now then return end
     g.stats.components=g.stats.components+1
     local fieldTier,assetName,componentName,rendererIdentity
-    if g.native then
+    if g.native or g.reflectedStencil then
         fieldTier,assetName,componentName=nativeComponentTier(mesh,asset,kind,job.entry.type)
         -- Retain this already classified renderer as an advisory baseline.
         -- Otherwise an asset changed after ARM but before the first active
@@ -1863,8 +1956,8 @@ local function inspectMesh(g,job,mesh,attachment,bodyOnly,capacityCandidate)
         -- their complete leaf/owner/root/world/view authority independently.
         if fieldTier then rendererIdentity=parts.identity(asset)end
     end
-    if g.native and not fieldTier then return end
-    local n=g.native and 1 or call(mesh,'GetNumMaterials')
+    if (g.native or g.reflectedStencil) and not fieldTier then return end
+    local n=(g.native or g.reflectedStencil) and 1 or call(mesh,'GetNumMaterials')
     if not finite(n)or n%1~=0 or n<1 or n>M.MAX_SLOTS then return end
     if not capacityCandidate and #g.meshOrder>=M.MAX_MESHES then
         if g.native and fieldTier then
@@ -1925,6 +2018,13 @@ local function prepareInspected(g,job,item,s)
     local missed=job.tracked.nativeCapacityMiss
     if missed and parts.matches(missed.identity,item.mesh)then job.tracked.nativeCapacityMiss=nil end
     if r.nativeBackground then g.nativePrefetchParts=(g.nativePrefetchParts or 0)+1 end
+    if g.reflectedStencil then
+        r.nextAudit=g.now+.75
+        local applied,why=stencilFields.apply(r,function(restoring)return meshCurrent(g,r,restoring)end,item.fieldTier)
+        if applied then g.stats.slots=g.stats.slots+1
+        else once(g,'reflected-field-'..tostring(why),'stencil component skipped: '..tostring(why)) end
+        return
+    end
     if g.native then
         local tracked=job.tracked
         tracked.nativeAuditParts=tracked.nativeAuditParts or{}
@@ -1970,7 +2070,7 @@ end
 local function coreSurface(g,item)
     -- CharacterMesh0 can contain only a chevron. Advisory source metadata
     -- selects a useful first surface; it never replaces actual setter proofs.
-    if g.native then return item.fieldTier=='skin'or item.fieldTier=='clothing'end
+    if g.native or g.reflectedStencil then return item.fieldTier=='skin'or item.fieldTier=='clothing'end
     if #item.ownership.path[1].actors>0 then return false end
     for slot=0,math.min(item.n,2)-1 do
         if not parts.matches(item.ownership.identity,item.mesh)then return false end
@@ -2505,7 +2605,7 @@ local function scanStep(g,s,job)
         end
         local mesh=job.bodyItems[job.bodyIndex];job.bodyIndex=job.bodyIndex+1
         if mesh then
-            prepareMesh(g,job,mesh,false,not g.native,s)
+            prepareMesh(g,job,mesh,false,not(g.native or g.reflectedStencil),s)
         else
             job.bodyItems=nil
             if g.nativeAuditEventPolicy and retainedRange(g,s,job.tracked,job.entry)then
@@ -3014,7 +3114,12 @@ local function selectWork(g,s)
                 and (not current(s,r.actor)or not meshCurrent(g,r))then
                 beginRestore(g,r);return true
             elseif not g.native and not r.entry.suspended and (g.initialScans or 0)==0 and g.now>=r.nextAudit then
-                local asset,kind=physicalRenderer(g,r.mesh);local n=g.native and 1 or call(r.mesh,'GetNumMaterials')
+                if g.reflectedStencil then
+                    g.workJob={kind='stencil-audit',record=r}
+                    return true
+                end
+                local asset,kind=physicalRenderer(g,r.mesh)
+                local n=call(r.mesh,'GetNumMaterials')
                 if not asset or not finite(n)or n%1~=0 or n<1 or n>M.MAX_SLOTS then beginRestore(g,r)
                 else beginMesh(g,r,n,asset,kind,'audit')end
                 return true
@@ -3043,6 +3148,16 @@ local function workStep(g,s,job)
     refreshTrackedRow(g,s,job.tracked or job.record and g.actors[job.record.actorId])
     if job.kind=='scan'then return scanStep(g,s,job)
     elseif job.kind=='mesh'then return meshStep(g,s,job)
+    elseif job.kind=='stencil-audit'then
+        local r=job.record
+        local asset,kind=physicalRenderer(g,r.mesh)
+        local tier=asset and nativeComponentTier(r.mesh,asset,kind,r.entry.type)
+        if tier then
+            r.nextAudit=g.now+.75
+            stencilFields.apply(r,function(restoring)return meshCurrent(g,r,restoring)end,tier)
+            finishJob(g,job)
+        else beginRestore(g,r)end
+        return true
     elseif job.kind=='nativeAudit'then
         g.nativeAuditChecksThisUpdate=(g.nativeAuditChecksThisUpdate or 0)+1
         local r=job.record
@@ -3163,11 +3278,6 @@ local function workStep(g,s,job)
         return true
     end
 end
-local nativeAssets={
-    '/ZoneFPVThermal/Thermal/M_PP_ThermalStencilComposite.M_PP_ThermalStencilComposite',
-    '/ZoneFPVThermal/Thermal/M_ThermalEncoder.M_ThermalEncoder',
-    '/ZoneFPVThermal/Thermal/BP_ThermalRetentionHolder.BP_ThermalRetentionHolder_C',
-}
 local function nativeWeight(s,g,value)
     -- This is only our captured FPV camera scalar. NativeService separately
     -- proves the selected view before touching its owned blendable row.
@@ -3501,6 +3611,17 @@ local function nativePump(s,g,now)
     elseif status.state=='debt'then
         g.nativeDebt=true;g.reason=status.reason or'native generation debt'
         once(g,'native-debt','native thermal stopped with retained debt: '..tostring(g.reason))
+        -- A quarantined bootstrap material never reached the camera or any
+        -- target. Preserve its native ledger and release the camera for the
+        -- requested compatible mode once its original blend weight is proven.
+        if status.bootstrapRetentionOnly and restoreNativeWeight(s,g)then
+            s.nativeVisionDebt=status
+            s.compatibleThermal=true
+            s.reflectedThermalRequested=true
+            if nativeConfig.activeGeneration==g then nativeConfig.activeGeneration=nil end
+            s.vision=nil
+            g.log('Vision: using compatible thermal rendering after quarantined compositor creation')
+        end
     end
 end
 function M.pump(s,now)local g=s and s.vision;if g and g.native then return nativePump(s,g,now or 0)end end
@@ -3620,7 +3741,7 @@ function M.update(s,now)
             once(g,'lutFailed-'..g.mode,tostring(err)..'; previous camera image retained')
         end
     end
-    if g.activeSpec and g.activeSpec.thermal and valid(g.material)then
+    if g.activeSpec and g.activeSpec.thermal and (g.reflectedStencil or valid(g.material))then
         -- Discovery, complete original capture, slot writes and existing-mesh
         -- audits share this frame budget. No Lua-created execution state is
         -- used; a mode change cancels phase records before normal restoration.

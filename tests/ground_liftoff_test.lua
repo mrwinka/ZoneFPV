@@ -7,7 +7,7 @@ local flight=require('flight');local collision=require('drone_collision')
 local profiles=require('aircraft_profiles');local battery=require('battery');local base=require('config')
 local file=assert(io.open(arg[2]or(modules..'/main.lua'),'rb'))
 local source=file:read('*a');file:close()
-local body=assert(source:match('(local function collide%(s,old%).-)%s*local function actionsAllowed'))
+local body=assert(source:match('(local function collisionEnabled%(s%).-)%s*local function actionsAllowed'))
 local passed=0
 local function test(name,fn)fn();passed=passed+1;print('PASS '..name);io.stdout:flush()end
 local function near(a,b,e)assert(math.abs(a-b)<(e or 1e-9),a..' differs from '..b)end

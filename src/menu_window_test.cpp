@@ -182,7 +182,7 @@ void checkPreferences(){
     idle();weatherMenu::refreshPreferences();assert(!weatherMenu::pending&&weatherMenu::commands.empty());
     assert(weatherMenu::sliderValue(weatherMenu::speed)==1&&std::abs(weatherMenu::sliderValue(weatherMenu::signalMultiplierBox)-3.234567)<1e-9&&std::abs(weatherMenu::sliderValue(weatherMenu::impactMultiplierBox)-1.345678)<1e-9);
     assert(SendMessageW(weatherMenu::visionModeBox,CB_GETCURSEL,0,0)==weatherMenu::visionChoiceIndex(13)&&SendMessageW(weatherMenu::anomalyStyleBox,CB_GETCURSEL,0,0)==2&&weatherMenu::sliderValue(weatherMenu::distanceBox)==3);
-    assert(weatherMenu::experimentCommand()=="experiments 4 1 1 0 1 0 1 0 1");
+    assert(weatherMenu::experimentCommand()=="experiments 4 1 1 0 1 0 1 0 1 0 0");
     assert(weatherMenu::sliderValue(weatherMenu::artifactRange)==4.5);
     for(const auto value:{"", "0", "0.49", "10.01", "NaN", "inf", "5 extra", "+3", ".5", "3.", "1e0", "3.5.1", "0000000000000000000000003"}){std::istringstream invalid(value);double previous=3;assert(!weatherMenu::parseArtifactRange(invalid,previous)&&previous==3);}
     file(L"artifact-settings.txt","invalid\n");idle();weatherMenu::refreshPreferences();assert(weatherMenu::sliderValue(weatherMenu::artifactRange)==3);
@@ -196,7 +196,7 @@ void checkPreferences(){
     // Opening or refreshing must never quantize persistent values, including the sibling value in a command.
     move(weatherMenu::tilt,18,TB_ENDTRACK);assert(command()=="flight 1.000000 18");idle();click(128);assert(command()=="signal 1 2800 3.234567");
     for(const auto name:{L"flight-settings.txt",L"signal-settings.txt",L"impact-settings.txt"}){std::ifstream f(weatherMenu::root/name);std::string line;std::getline(f,line);assert(line.find(".123456")!=std::string::npos||line.find("3.234567")!=std::string::npos||line.find("1.345678")!=std::string::npos);}
-    idle();SendMessageW(weatherMenu::experimentFlags[4],BM_SETCHECK,BST_CHECKED,0);click(135);assert(command()=="experiments 4 1 1 0 1 1 1 0 1");
+    idle();SendMessageW(weatherMenu::experimentFlags[4],BM_SETCHECK,BST_CHECKED,0);click(135);assert(command()=="experiments 4 1 1 0 1 1 1 0 1 0 0");
     std::cout<<"PASS precision-preserving refresh, sibling values, legacy storage and promoted feature commands\n";
 }
 void checkBindings(){
@@ -329,14 +329,19 @@ void checkDamageMaster(){
     for(auto flag:weatherMenu::experimentFlags)SendMessageW(flag,BM_SETCHECK,BST_UNCHECKED,0);
     SendMessageW(weatherMenu::experimentFlags[4],BM_SETCHECK,BST_CHECKED,0);idle();click(135);
     assert(SendMessageW(weatherMenu::experimentFlags[3],BM_GETCHECK,0,0)==BST_UNCHECKED);
-    assert(command()=="experiments 0 0 0 0 0 1 0 0 0");
+    assert(command()=="experiments 0 0 0 0 0 1 0 0 0 0 0");
     SendMessageW(weatherMenu::experimentFlags[6],BM_SETCHECK,BST_CHECKED,0);idle();click(137);
     assert(SendMessageW(weatherMenu::experimentFlags[3],BM_GETCHECK,0,0)==BST_UNCHECKED);
-    assert(command()=="experiments 0 0 0 0 0 1 0 1 0");
+    assert(command()=="experiments 0 0 0 0 0 1 0 1 0 0 0");
     SendMessageW(weatherMenu::experimentFlags[3],BM_SETCHECK,BST_CHECKED,0);idle();click(134);
-    assert(command()=="experiments 0 0 0 0 1 1 0 1 0");
+    assert(command()=="experiments 0 0 0 0 1 1 0 1 0 0 0");
     SendMessageW(weatherMenu::experimentFlags[3],BM_SETCHECK,BST_UNCHECKED,0);idle();click(134);
-    assert(command()=="experiments 0 0 0 0 0 1 0 1 0");
+    assert(command()=="experiments 0 0 0 0 0 1 0 1 0 0 0");
+    for(auto flag:weatherMenu::experimentFlags)SendMessageW(flag,BM_SETCHECK,BST_UNCHECKED,0);idle();
+    SendMessageW(weatherMenu::experimentFlags[8],BM_SETCHECK,BST_CHECKED,0);idle();click(201);
+    assert(command()=="experiments 0 0 0 0 0 0 0 0 0 1 0");
+    SendMessageW(weatherMenu::experimentFlags[9],BM_SETCHECK,BST_CHECKED,0);idle();click(202);
+    assert(command()=="experiments 0 0 0 0 0 0 0 0 0 1 1");
     for(auto flag:weatherMenu::experimentFlags)SendMessageW(flag,BM_SETCHECK,BST_UNCHECKED,0);idle();
     std::cout<<"PASS durability master stays OFF across actual reaction/anomaly checkbox commands; independent child choices retained\n";
 }
@@ -462,7 +467,7 @@ int main(){
     _set_error_mode(_OUT_TO_STDERR);std::cout<<std::unitbuf;const auto fixture=fs::temp_directory_path()/(L"ZoneFPV-menu-test-"+std::to_wstring(GetCurrentProcessId()));fs::create_directories(fixture);weatherMenu::root=fixture;
     assert(!weatherMenu::visible()&&!weatherMenu::modalRequested&&weatherMenu::cursorShows==0);
     weatherMenu::create();const auto h=weatherMenu::window.load();assert(h&&IsWindow(h)&&!IsWindowVisible(h));
-    assert(weatherMenu::experimentCommand()=="experiments 0 0 0 0 0 0 0 0 0");checkGrouping();checkBattery();checkSliders();checkPreferences();checkBindings();checkArmament();checkVisionLanguages();checkAircraft();checkDamageMaster();
+    assert(weatherMenu::experimentCommand()=="experiments 0 0 0 0 0 0 0 0 0 0 0");checkGrouping();checkBattery();checkSliders();checkPreferences();checkBindings();checkArmament();checkVisionLanguages();checkAircraft();checkDamageMaster();
     const auto original=geometry();const auto font=controlFont(weatherMenu::status);const HWND combos[]={weatherMenu::modeBox,weatherMenu::deviceBox,weatherMenu::profileBox,weatherMenu::languageBox,weatherMenu::visionModeBox};
     for(const auto size:{SIZE{560,560},SIZE{1000,900},SIZE{700,700}}){resize(size.cx,size.cy);checkPages();for(const auto combo:combos){if(SendMessageW(combo,CB_GETCOUNT,0,0)<2){SendMessageW(combo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Fixture A"));SendMessageW(combo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Fixture B"));}checkDropdown(combo);}}
     const auto restored=geometry();assert(restored.size()==original.size());for(size_t i=0;i<original.size();++i)assert(EqualRect(&restored[i],&original[i]));assert(controlFont(weatherMenu::status).lfHeight==font.lfHeight);

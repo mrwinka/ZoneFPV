@@ -207,6 +207,8 @@ function M.advance(s,u,c,dt,collision,attitudeClearance)
     s.accumulator=s.accumulator+clamp(dt,0,0.1)
     while s.accumulator+1e-12>=c.step do
         local old=collision and {x=s.p.x,y=s.p.y,z=s.p.z,q={w=s.q.w,x=s.q.x,y=s.q.y,z=s.q.z}}
+        -- Reuse the collision snapshot. Never extrapolate beyond a swept pose.
+        s.cameraPrevious=old
         M.step(s,u,c,c.step)
         if collision and collision(s,old)==false then
             -- An impact-triggered payload ends this movement segment. Keep
@@ -218,6 +220,7 @@ function M.advance(s,u,c,dt,collision,attitudeClearance)
     -- Collision work stays bounded to 100 ms, but do not slow Acro rotation when
     -- streaming produces a long frame. No extra Unreal traces for these steps.
     local remaining=clamp(dt,0,1)-clamp(dt,0,0.1)
+    if remaining>0 then s.cameraPrevious=nil end
     local prior=remaining>0 and attitudeClearance and {q={w=s.q.w,x=s.q.x,y=s.q.y,z=s.q.z},omega={x=s.omega.x,y=s.omega.y,z=s.omega.z}}
     while remaining>1e-12 do
         local step=math.min(remaining,c.step)
@@ -238,6 +241,7 @@ function M.advance(s,u,c,dt,collision,attitudeClearance)
     end
 end
 function M.collide(s,position,normal,restitution,friction,speedPreset,contact)
+    s.cameraPrevious=nil
     s.p={x=position.x,y=position.y,z=position.z}
     -- Resolve impulses using actual world velocity after axis scaling.
     local scale=M.horizontal_scale(speedPreset or 2)
@@ -257,6 +261,20 @@ function M.collide(s,position,normal,restitution,friction,speedPreset,contact)
         vz=tz*tangentScale-bounce*dot*normal.z
     end
     s.v.x,s.v.y,s.v.z=vx/scale,vy/scale,vz/1.5
+end
+-- Presentation only. Fixed-step motion, contacts and gameplay use s itself.
+function M.camera_sample(s,step)
+    local old=s.cameraPrevious
+    if not old then return s end
+    local t=clamp(s.accumulator/step,0,1)
+    local a,b=old.q,s.q
+    local u=1-t
+    local v=(a.w*b.w+a.x*b.x+a.y*b.y+a.z*b.z<0) and -t or t
+    local w,x,y,z=u*a.w+v*b.w,u*a.x+v*b.x,u*a.y+v*b.y,u*a.z+v*b.z
+    local r=1/math.sqrt(w*w+x*x+y*y+z*z)
+    local p=s.p
+    return {p={x=u*old.x+t*p.x,y=u*old.y+t*p.y,z=u*old.z+t*p.z},
+            q={w=w*r,x=x*r,y=y*r,z=z*r},aircraftPhysics=s.aircraftPhysics}
 end
 function M.camera_rotation(s,tilt,down)
     -- Both cameras are rigid mounts on the body. The lower camera's forward

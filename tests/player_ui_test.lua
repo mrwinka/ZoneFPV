@@ -401,4 +401,40 @@ print('PASS FPV/PDA/focus cursor ownership: no stale snapshot writes, delayed me
         'fresh recovery must inspect at most 128 entries per known native class')
     assert(trapped==0)
     print('PASS fresh UI recovery performs exactly two narrow class lookups and caps actual widget identity checks at 256')
+
+    local hooks={}
+    RegisterHook=function(path,pre,post)
+        hooks[path]={pre=pre,post=post};return 20,21
+    end
+    local subtitleClass=object(1300,'SubtitleView','Class')
+    StaticFindObject=function(path)
+        assert(path=='/Script/Stalker2.SubtitleView')
+        return subtitleClass
+    end
+    local subtitle=view(1301,'Subtitles_FirstLine','Subtitle',freshWorld,freshPC,1,0)
+    local text=view(1302,'SubtitleTextWidget','Text',freshWorld,freshPC,.9,0)
+    subtitle.SubtitleTextWidget=text
+    function subtitle:IsA(class)return class==subtitleClass end
+    local flight={pc=freshPC,world=freshWorld,ownerContext=freshContext}
+    local setting=gameplay(true)
+    FindAllOf=function()return {}end
+    ui.update(flight,400,setting,false)
+    local function argument(value)
+        return {value=value,set=function(self,new)self.value=new end}
+    end
+    local function callback(target)return {get=function()return target end}end
+    hooks['/Script/UMG.UserWidget:AddToViewport'].post(callback(subtitle))
+    assert(subtitle.opacity==0 and subtitle.visibility==1 and text.opacity==0 and text.visibility==1,
+        'a new viewport subtitle and its text must be hidden in the same show call')
+    local visibility,opacity,foreign=argument(0),argument(1),argument(1)
+    hooks['/Script/UMG.Widget:SetVisibility'].pre(callback(subtitle),visibility)
+    hooks['/Script/UMG.Widget:SetRenderOpacity'].pre(callback(text),opacity)
+    hooks['/Script/UMG.Widget:SetRenderOpacity'].pre(callback(freshHUD),foreign)
+    assert(visibility.value==1 and opacity.value==0 and foreign.value==1)
+    ui.restore(flight,setting)
+    assert(setting.subtitles and subtitle.opacity==1 and subtitle.visibility==0 and text.opacity==.9 and text.visibility==0)
+    opacity.value=1;hooks['/Script/UMG.Widget:SetRenderOpacity'].pre(callback(text),opacity)
+    assert(opacity.value==1,'subtitles resume normally after FPV')
+    RegisterHook,StaticFindObject=nil,nil
+    print('PASS real subtitle-view lifecycle hooks hold both root and text invisibility from mount through re-show and release on return')
 end)()

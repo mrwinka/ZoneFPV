@@ -149,6 +149,56 @@ local function addActor(s,opts)
     s.worldExperiments.entries[#s.worldExperiments.entries+1]=entry
     return mesh,originals,entry
 end
+
+do
+    local path='/ZoneFPVThermal/Thermal/M_PP_ThermalStencilComposite.M_PP_ThermalStencilComposite'
+    local base=object()
+    loaded[path]=base
+    loaded['/Script/Engine.Default__KismetSystemLibrary']=object({GetConsoleVariableIntValue=function(_,name)
+        assert(name=='r.CustomDepth');return 3
+    end})
+    local create=materialLibrary.CreateDynamicMaterialInstance
+    local allocations=0
+    function materialLibrary:CreateDynamicMaterialInstance(ctx,parent,name,flags)
+        assert(ctx==world and parent==base and flags==0)
+        allocations=allocations+1
+        return object({values={},SetScalarParameterValue=function(self,key,value)self.values[key]=value end,
+            K2_GetScalarParameterValue=function(self,key)return self.values[key]end})
+    end
+    local s,pp,_,camera=session()
+    s.compatibleThermal=true;s.reflectedThermalRequested=true
+    local coat,coatMaterials,entry=addActor(s,{name='SkeletalMeshComponent /Test.NPC.Coat'})
+    local boots,bootMaterials=addActor(s,{name='StaticMeshComponent /Test.NPC.Boots',renderer='static',actor=entry.actor})
+    s.worldExperiments.entries[2]=nil
+    function entry.actor:K2_GetComponentsByClass()return array({coat,boots})end
+    local function stencilSetters(mesh)
+        mesh.CustomDepthStencilValue=0;mesh.CustomDepthStencilWriteMask=0;mesh.bRenderCustomDepth=false
+        function mesh:SetCustomDepthStencilValue(value)self.CustomDepthStencilValue=value end
+        function mesh:SetCustomDepthStencilWriteMask(value)self.CustomDepthStencilWriteMask=value end
+        function mesh:SetRenderCustomDepth(value)self.bRenderCustomDepth=value end
+    end
+    stencilSetters(coat);stencilSetters(boots)
+    local rows=pp.WeightedBlendables.Array
+    local originalBlendable=rows[1].Object
+    assert(vision.apply(s,3) and vision.applied(s,3) and camera.PostProcessBlendWeight==1)
+    for step=1,5 do vision.update(s,step/30) end
+    assert(coat.bRenderCustomDepth and boots.bRenderCustomDepth,'all visible outfit meshes need stencil')
+    boots.bRenderCustomDepth=false
+    vision.update(s,2)
+    assert(boots.bRenderCustomDepth,'the scheduled audit must repair reset stencil fields')
+    assert(coat:GetMaterial(0)==coatMaterials[0] and boots:GetMaterial(0)==bootMaterials[0])
+    assert(rows[2].Weight==1 and rows[2].Object.values.ThermalMode==3)
+    assert(vision.apply(s,11) and vision.applied(s,11) and allocations==1)
+    assert(rows[2].Weight==1 and rows[2].Object.values.ThermalMode==11)
+    assert(vision.apply(s,0) and vision.applied(s,0))
+    assert(not coat.bRenderCustomDepth and coat.CustomDepthStencilValue==0)
+    assert(not boots.bRenderCustomDepth and boots.CustomDepthStencilValue==0)
+    assert(#rows==1 and rows[1].Object==originalBlendable and camera.PostProcessBlendWeight==.37)
+    materialLibrary.CreateDynamicMaterialInstance=create
+    loaded[path]=nil
+    loaded['/Script/Engine.Default__KismetSystemLibrary']=nil
+    print('PASS reflected thermal compositor tags modular skeletal and static parts, preserves materials, switches palettes and restores the camera')
+end
 local function verifyOriginal(pp,original)
     for _,key in ipairs(vectorKeys)do
         for _,axis in ipairs({'X','Y','Z','W'})do assert(pp[key][axis]==original[key][axis],key..'.'..axis..' must restore')end

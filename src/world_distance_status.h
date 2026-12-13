@@ -13,7 +13,7 @@ namespace worldDistanceStatus {
 struct Snapshot {
     std::uint64_t sequence=0;
     bool active=false,limited=false,pending=false,restoring=false,renderKnown=false,renderClamped=false;
-    int selected=0,requested=0,effective=0,grids=0,total=10,cap=0;
+    int selected=0,requested=0,effective=0,grids=0,total=10,cap=0,limitKind=0;
     int renderMilli=0,renderState=0;
     bool treeKnown=false,treeClamped=false;int treeMilli=0,treeState=0,treeGridState=0;
     bool farKnown=false,farClamped=false;int farMilli=0,farState=0;
@@ -27,10 +27,11 @@ inline bool decimal(const std::string& raw,std::uint64_t maximum,std::uint64_t& 
 inline bool parse(const std::string& raw,Snapshot& out){
     if(raw.empty()||raw.size()>192)return false;
     for(const auto c:raw)if(!((c>='0'&&c<='9')||(c>='A'&&c<='Z')||c==' '||c=='\r'||c=='\n'||c=='\t'))return false;
-    std::istringstream in(raw);std::string tag,extra;std::array<std::uint64_t,25> values{};
-    if(!(in>>tag)||(tag!="ZFPVWD2"&&tag!="ZFPVWD3"&&tag!="ZFPVWD4"))return false;
-    const bool trees=tag!="ZFPVWD2",hasFar=tag=="ZFPVWD4";const size_t count=hasFar?25:trees?21:16;
-    const std::array<std::uint64_t,25> maxima{{9007199254740991ULL,1,6,6,6,13,13,1,1,1,6,1,10000,4,1,1,10000,4,1,2,1,10000,4,1,9007199254740991ULL}};
+    std::istringstream in(raw);std::string tag,extra;std::array<std::uint64_t,26> values{};
+    if(!(in>>tag)||(tag!="ZFPVWD2"&&tag!="ZFPVWD3"&&tag!="ZFPVWD4"&&tag!="ZFPVWD5"))return false;
+    const bool hasReason=tag=="ZFPVWD5",trees=tag!="ZFPVWD2",hasFar=hasReason||tag=="ZFPVWD4";
+    const size_t count=hasReason?26:hasFar?25:trees?21:16;
+    const std::array<std::uint64_t,26> maxima{{9007199254740991ULL,1,6,6,6,13,13,1,1,1,6,1,10000,4,1,1,10000,4,1,2,1,10000,4,1,3,9007199254740991ULL}};
     for(size_t i=0;i<count;++i){std::string value;const auto maximum=i==count-1?9007199254740991ULL:maxima[i];if(!(in>>value)||!decimal(value,maximum,values[i]))return false;}
     if((in>>extra)||values[0]==0||values[0]!=values[count-1]||values[5]>values[6]||(!trees&&values[6]!=10)||(trees&&(values[6]<10||values[6]>13)))return false;
     Snapshot next{};next.sequence=values[0];next.active=values[1]!=0;next.selected=static_cast<int>(values[2]);
@@ -44,6 +45,7 @@ inline bool parse(const std::string& raw,Snapshot& out){
         if(next.treeKnown!=(next.treeMilli>0)||next.treeKnown!=(next.treeState==1||next.treeState==2)||(next.treeClamped&&!next.treeKnown)||(next.treeGridState==1)!=(next.total==11||next.total==13))return false;}
     if(hasFar){next.farKnown=values[20]!=0;next.farMilli=static_cast<int>(values[21]);next.farState=static_cast<int>(values[22]);next.farClamped=values[23]!=0;
         if(next.farKnown!=(next.farMilli>0)||next.farKnown!=(next.farState==1||next.farState==2)||(next.farClamped&&!next.farKnown))return false;}
+    if(hasReason){next.limitKind=static_cast<int>(values[24]);if(!next.active||!next.limited||!next.limitKind)return false;}
     if(!next.active&&(next.requested||next.effective||next.grids||next.limited||next.pending||next.restoring||next.renderKnown||next.renderMilli||next.renderState||next.renderClamped||next.treeKnown||next.treeMilli||next.treeState||next.treeClamped||next.treeGridState||next.farKnown||next.farMilli||next.farState||next.farClamped))return false;
     out=next;return true;
 }

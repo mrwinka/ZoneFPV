@@ -110,7 +110,7 @@ function M.sections(s,translate)
     slider(p,'Множитель скорости',speed,1,5,.05,multiplier,function(value)return string.format('FPVSettings %.2f %d',value,tilt)end,
         '2× — обычная скорость. Диапазон от 1× до 5×. Моторы отключаются отдельной кнопкой.')
     option(p,'Альтернативный режим FPV','alternate','В альтернативном режиме персонаж остаётся на старте. Смена режима завершает полёт.')
-    option(p,'Свободный полёт сквозь стены','noclip','Отключает столкновения с геометрией мира во время FPV.')
+    option(p,'Пролёт сквозь стены','noclip','Отключает столкновения дрона с миром и взрыв от удара. После смены настройки войдите в FPV снова.')
     option(p,'Разрешить запуск с поднятым газом','hotstart','Позволяет начать полёт, даже если стик газа не опущен.')
     local pack=s.batterySettings or {}
     local packEnabled=pack.enabled~=false
@@ -195,13 +195,15 @@ function M.sections(s,translate)
         'Выбирает час суток в текущем мире.')
     local scales={1,1.25,1.5,2,3,5,10}
     local distanceRow=slider(p,'Дальность прорисовки',s.distance or 0,0,6,1,function(value)return string.format('%g ×',scales[value+1])end,
-        function(value)return 'FPVDistance '..value end,'Увеличивает дальность геометрии мира. Загрузка начинается сразу и растёт по шагам при доступной памяти. После FPV возвращается исходная дальность.')
+        function(value)return 'FPVDistance '..value end,'Дальность растёт поэтапно при наличии памяти и свободных мест для объектов. После FPV возвращается исходная дальность.')
     local loading=s.distanceStatus
     if type(loading)=='table' then
         local partial=loading.pending and (loading.grids or 0)<(loading.total or 10)
             and ((loading.requested or 0)>0 or loading.selected==0 or loading.restoring)
         local detail
-        if loading.limited then detail=tr('Увеличение отложено защитой памяти.')
+        if loading.limited then
+            local reasons={'Не хватает свободных мест для объектов мира.','Увеличение ограничено защитой памяти.','Ожидается завершение загрузки мира.'}
+            detail=tr(reasons[loading.limitKind or 0]or 'Увеличение дальности временно ограничено.')
         elseif partial then
             detail=tr('Применение ещё не подтверждено. Повторная попытка выполняется автоматически.')
         elseif loading.requested~=loading.selected then detail=tr('Дальность увеличивается постепенно.')
@@ -216,30 +218,35 @@ function M.sections(s,translate)
         -- The saved thumb remains the requested multiplier; live feedback is
         -- visible on the row as well as in its selected-item help.
         if partial then distanceRow.value=string.format('%g × → %g × · %d/%d',scales[(s.distance or 0)+1],scales[(loading.requested or 0)+1],loading.grids or 0,loading.total or 10)
-        elseif loading.limited then distanceRow.value=string.format(tr('%g × → %g × (память)'),scales[(s.distance or 0)+1],applied)
         else distanceRow.value=string.format('%g × → %g ×',scales[(s.distance or 0)+1],applied)end
         local treeText=''
         local trees=loading.trees
         if type(trees)=='table'then
             if trees.available and finite(trees.multiplier,0)>0 and trees.multiplier<=10 then
-                treeText='\n'..string.format(tr('Деревья: %g ×.'),trees.multiplier)
+                treeText='\n'..string.format(tr('Ближние деревья: %g ×.'),trees.multiplier)
                 if trees.clamped then treeText=treeText..' '..tr('Достигнут предел прорисовки.')
-                elseif trees.limited then treeText=treeText..' '..tr('Увеличение отложено защитой памяти.')end
-            else treeText='\n'..tr(trees.pending and 'Деревья: ожидается подтверждение.'or trees.foreign and 'Деревья: внешняя настройка.'or 'Деревья: нет данных.')end
+                elseif trees.limited then treeText=treeText..' '..tr('Увеличение дальности временно ограничено.')end
+            else treeText='\n'..tr('Ближние деревья: ')..tr(trees.pending and 'ожидается подтверждение'or trees.foreign and 'внешняя настройка'or 'нет данных')end
         end
-        if loading.treeGridState==2 then treeText=treeText..'\n'..tr('Дальние деревья: нет подтверждения.')end
+        local far=loading.distantTrees
+        if type(far)=='table'then
+            if far.available and finite(far.multiplier,0)>0 and far.multiplier<=10 then
+                treeText=treeText..'\n'..string.format(tr('Дальние деревья: %g ×.'),far.multiplier)
+                if far.clamped then treeText=treeText..' '..tr('Достигнут предел прорисовки.')end
+            else treeText=treeText..'\n'..tr('Дальние деревья: ')..tr(far.pending and 'ожидается подтверждение'or far.foreign and 'внешняя настройка'or 'нет данных')end
+        end
         local render=loading.render
         if type(render)=='table'then
             local renderText
             if render.available and finite(render.multiplier,0)>0 then
                 renderText=string.format(tr('Загруженные объекты: %g ×.'),render.multiplier)
                 if render.clamped then renderText=renderText..' '..tr('Достигнут предел прорисовки.')
-                elseif render.limited then renderText=renderText..' '..tr('Увеличение прорисовки ограничено защитой памяти.')end
+                elseif render.limited then renderText=renderText..' '..tr('Увеличение дальности временно ограничено.')end
             else
                 renderText=tr(render.pending and 'Прорисовка ожидает подтверждения.'or render.foreign and 'Прорисовка изменена внешней настройкой.'or 'Прорисовка недоступна.')
             end
-            distanceRow.help=distanceRow.help..'\n'..tr('Дальность мира: ')..statusText..string.format(' · %d/%d',loading.grids or 0,loading.total or 10)..(detail and ' '..detail or '')..treeText..'\n'..renderText
-        else distanceRow.help=distanceRow.help..'\n'..tr('Дальность мира: ')..statusText..string.format(' · %d/%d',loading.grids or 0,loading.total or 10)..(detail and ' '..detail or '')..treeText end
+            distanceRow.help=distanceRow.help..'\n'..tr('Детальная геометрия: ')..statusText..string.format(' · %d/%d',loading.grids or 0,loading.total or 10)..(detail and ' '..detail or '')..treeText..'\n'..renderText
+        else distanceRow.help=distanceRow.help..'\n'..tr('Детальная геометрия: ')..statusText..string.format(' · %d/%d',loading.grids or 0,loading.total or 10)..(detail and ' '..detail or '')..treeText end
     end
 
     p=page('Связь','Дальность и помехи радиосигнала. RSSI показывает связь с точкой старта.')
@@ -260,8 +267,8 @@ function M.sections(s,translate)
         function(d)return 'FPVAnomalyStyle '..((anomalyStyle+d)%6)end,'choice','Стиль помех от аномалий выбирается независимо от помех радиосигнала.')
 
     p=page('Сканер','Метки персонажей и аномалий, поиск и сбор артефактов.')
-    feature(p,'Сканировать NPC и мутантов','characters','Показывает метки персонажей и расстояние до них.')
-    feature(p,'Сканировать аномалии','anomaliesScan','Показывает метки обнаруженных аномалий и расстояние до них.')
+    feature(p,'Сканировать NPC и мутантов','characters','Показывает метки загруженных NPC и мутантов до 300 м. Красный цвет — враждебные, зелёный — дружественные, светлый — нейтральные, серый — отношение неизвестно.')
+    feature(p,'Сканировать аномалии','anomaliesScan','Показывает жёлтые метки загруженных аномалий и расстояние до них в пределах 300 м.')
     feature(p,'Детектор артефактов','detector','Помогает найти ближайший артефакт. Отображение детектора настраивается в OSD.')
     slider(p,'Расстояние для сбора артефакта',artifactSettings.value(s.collectRange or exp.collectRange),artifactSettings.min,
         artifactSettings.max,artifactSettings.step,function(value)return string.format('%.1f m',value)end,
@@ -272,6 +279,8 @@ function M.sections(s,translate)
     feature(p,'Прочность дрона','droneHP','Главный выключатель всего урона дрону: столкновения, враги и аномалии. При 0 HP дрон падает.')
     feature(p,'Реакция NPC и мутантов','reaction','Враги замечают и атакуют дрон в обычном FPV. Урон действует только при включённой прочности; альтернативный режим не перемещает персонажа за дроном.')
     feature(p,'Урон от аномалий','anomalyDamage','Аномалии повреждают дрон только при включённой прочности. Эта настройка не включает прочность автоматически.')
+    feature(p,'Урон от радиации','radiationDamage','Радиация снижает HP дрона при включённой прочности.')
+    feature(p,'Эффекты радиации и треск счётчика','radiationEffects','Шум по краям экрана и звук счётчика в полёте. Не влияет на урон.')
     slider(p,'Множитель урона от аномалий',finite(exp.anomalyDamageMultiplier,1),0,5,.05,multiplier,
         function(value)return string.format('FPVAnomalyDamageMultiplier %.2f',value)end,
         '1× сохраняет обычный урон аномалий; 0 отключает только этот урон. Физические эффекты аномалий сохраняются.')
@@ -287,7 +296,7 @@ function M.sections(s,translate)
     end
     local weaponModes={'Без вооружения','Камикадзе','Сброс гранат','Сброс + камикадзе'}
     local weaponModeRow=row(p,'Тип дрона',tr(weaponModes[armament.mode+1]),function(d)return armamentCommand('mode',(armament.mode+(d or 1))%#weaponModes)end,'choice',
-        'Камикадзе взрывается при ударе быстрее выбранного порога; столкновения всегда включены. Дрон со сбросом несёт активированные гранаты.')
+        'Взрыв камикадзе срабатывает при ударе выше выбранного порога. Пролёт сквозь стены отключает удар и взрыв. После смены вооружения войдите в FPV снова.')
     weaponModeRow.help=weaponModeRow.help..' '..tr('Комбинированный режим позволяет сбрасывать гранаты и взрываться при ударе.')
     if weaponSettings.hasKamikaze(armament.mode)then
     slider(p,'Мощность взрыва',armament.power,weaponSettings.minPower,weaponSettings.maxPower,weaponSettings.powerStep,multiplier,
@@ -346,7 +355,7 @@ function M.sections(s,translate)
     row(p,'Профиль звука дрона',tr(({'Стандартный','Лёгкий / высокие обороты','Тяжёлый / низкие обороты'})[sound+1]),
         function(d)return setting('audioprofile',{(sound+(d or 1))%3})end,'choice','Меняет звучание моторов сразу, сохраняя громкость.')
     local limit=settings.objectLimit or {};local savedLimit=limit.has and limit.value or ''
-    local number=row(p,'Лимит объектов игры',savedLimit,function()return nil end,'number','Дополнительная настройка памяти. Изменение вступает в силу после перезапуска игры.')
+    local number=row(p,'Лимит объектов игры',savedLimit,function()return nil end,'number','Показано значение из Engine.ini. Игра читает его при запуске.')
     number.placeholder=tr('По умолчанию');number.min,number.max=1,2147483647
     number.set=function(v)
         if type(v)=='string'and v:match('^%d+$')then v=tonumber(v)end

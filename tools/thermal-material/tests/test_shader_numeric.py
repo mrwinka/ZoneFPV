@@ -23,7 +23,9 @@ SOURCE_CONTRACTS = {
     'normal_shape': 'shape=.85*saturate(dot(n,v))+.15*saturate(n.z*.5+.5);',
     'bounded_temperature': 'floatheat=clamp(bodyHeat+heatSpan*detail/(1.0+abs(detail)),.04,.985);',
     'material_detail': 'floattextureDetail=.6*(sqrt(surfaceLuma)-.5);',
-    'same_temperature_palette': 'float3target=thermal.Palette(heat,mode);',
+    'graded_fire_targets': 'if(mode==8)paletteHeat=lerp(.74,.98,heat);',
+    'red_hot_targets': 'if(mode==11)paletteHeat=lerp(.76,.98,heat);',
+    'selected_temperature_palette': 'float3target=thermal.Palette(paletteHeat,mode);',
 }
 SOURCE_CONTRACT_MUTATIONS = {
     'stencil_and_to_or': ('stencil', '&&', '||'),
@@ -192,6 +194,17 @@ class ShaderNumeric(unittest.TestCase):
                 self.assertGreater(max(hot)-min(hot),.03)
         self.assertEqual(ref.composite(mode=9,scene=(1,.9,.8),custom_stencil=0)[0],
                          tuple(map(ref.f32,(1,.9,.8))))
+
+    def test_selective_colour_palettes_tint_every_visible_temperature_tag(self):
+        for mode in (8,11):
+            for tag in (241,242,243,244):
+                with self.subTest(mode=mode,tag=tag):
+                    colour,branch=ref.composite(mode=mode,custom_stencil=tag,base_color=(0,0,0),ao=0)
+                    self.assertEqual(branch,'target')
+                    self.assertGreater(colour[0]-colour[2],.18)
+            world,branch=ref.composite(mode=mode,custom_stencil=242,scene_depth=900)
+            self.assertEqual(branch,'world')
+            self.assertEqual(world,(world[0],)*3)
 
     def test_temporary_diagnostic_distinguishes_tag_depth_and_pass_categories(self):
         cases=[(dict(custom_stencil=0),(0,.65,.85)),

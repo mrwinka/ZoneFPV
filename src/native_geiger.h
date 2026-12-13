@@ -69,17 +69,25 @@ void __fastcall geigerUpdateHook(void* component) {
 BOOL CALLBACK initializeGeiger(PINIT_ONCE,void*,void**) {
     const auto game=GetModuleHandleW(nullptr);
     const auto image=reinterpret_cast<const unsigned char*>(game);
-    if (!verifiedImageIdentity(game) ||
+    const bool updated=nativeGameBuild(game)==NativeGameBuild::Updated;
+    constexpr unsigned char updateNew[]={0x56,0x57,0x53,0x48,0x83,0xec,0x40,0x48,0x89,0xce,0x48,0x8b,0x05,0x0b,0x30,0x7a,0x09,0x48,0x31,0xe0,0x48,0x89,0x44,0x24,0x38,0x48,0x8b,0x89,0xb8,0,0,0};
+    constexpr unsigned char stopNew[]={0x56,0x57,0x53,0x48,0x83,0xec,0x40,0x48,0x89,0xce,0x48,0x8b,0x05,0xd5,0xc3,0x9f,0x09,0x48,0x31,0xe0,0x48,0x89,0x44,0x24,0x38,0x48,0x8b,0x89,0xb8,0,0,0};
+    if(updated){
+        if(!bytesMatch(image,0x6e6aa4,updateNew,sizeof(updateNew))||
+           !bytesMatch(image,0x6e6b20,geigerStartOwner,sizeof(geigerStartOwner))||
+           !bytesMatch(image,0x48d6da,stopNew,sizeof(stopNew))||
+           !bytesMatch(image,0x48d751,geigerStopOwner,sizeof(geigerStopOwner))){geiger.error=2;return TRUE;}
+    } else if (!verifiedImageIdentity(game) ||
         !bytesMatch(image,0x2910a2,geigerUpdatePrologue,sizeof(geigerUpdatePrologue)) ||
         !bytesMatch(image,0x29111e,geigerStartOwner,sizeof(geigerStartOwner)) ||
         !bytesMatch(image,0x581b56,geigerStopPrologue,sizeof(geigerStopPrologue)) ||
         !bytesMatch(image,0x581bcd,geigerStopOwner,sizeof(geigerStopOwner))) {geiger.error=2;return TRUE;}
     // The main bridge initializes MinHook and pins this DLL before this export.
     if (!state.ready) {geiger.error=3;return TRUE;}
-    auto target=const_cast<unsigned char*>(image)+geigerUpdateRva;
+    auto target=const_cast<unsigned char*>(image)+(updated?0x6e6aa4:geigerUpdateRva);
     if (MH_CreateHook(target,reinterpret_cast<void*>(&geigerUpdateHook),reinterpret_cast<void**>(&originalGeigerUpdate))!=MH_OK) {geiger.error=4;return TRUE;}
     if (MH_EnableHook(target)!=MH_OK) {MH_RemoveHook(target);geiger.error=6;return TRUE;}
-    stopGeiger=reinterpret_cast<GeigerUpdate>(const_cast<unsigned char*>(image)+0x581b56);
+    stopGeiger=reinterpret_cast<GeigerUpdate>(const_cast<unsigned char*>(image)+(updated?0x48d6da:0x581b56));
     geiger.ready=true;return TRUE;
 }
 void geigerReport() {
@@ -106,8 +114,9 @@ extern "C" __declspec(dllexport) int zonefpv_geiger_arm(void*) {
     }
     DeleteFileW(path.c_str());candidate.token=token;candidate.component=component;candidate.pawn=pawn;
     const auto image=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-    const bool safe=parsed && objectIdentity(component,candidate.componentIdentity) && candidate.componentIdentity.vtable==image+0x8ccc0c0 &&
-        objectIdentity(pawn,candidate.pawnIdentity) && candidate.pawnIdentity.vtable==image+0x8d8df10 && geigerSame(candidate);
+    const bool updated=combatBuild==NativeGameBuild::Updated;
+    const bool safe=parsed && objectIdentity(component,candidate.componentIdentity) && candidate.componentIdentity.vtable==image+(updated?0x8cae360:0x8ccc0c0) &&
+        objectIdentity(pawn,candidate.pawnIdentity) && candidate.pawnIdentity.vtable==image+(updated?0x8d6ecd0:0x8d8df10) && geigerSame(candidate);
     AcquireSRWLockExclusive(&geigerLock);
     if (geiger.ready && safe) {
         candidate.ready=true;candidate.refreshed=GetTickCount64();geiger=candidate;

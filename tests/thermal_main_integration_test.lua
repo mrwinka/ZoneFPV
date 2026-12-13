@@ -5,6 +5,7 @@ ZONEFPV_LIFECYCLE_FIXTURE_ONLY=nil
 local originalDofile,originalPrint=dofile,print
 local active
 local function instrument(path)
+    if path:match('[/\\]vision_settings%.lua$')then return {load=function()return 3 end}end
     if path:match('[/\\]resource_guard%.lua$')then
         local module=originalDofile(path);local create=module.new
         module.new=function(...)local g=create(...);active.resourceGuard=g;return g end
@@ -13,6 +14,8 @@ local function instrument(path)
     if path:match('[/\\]vision%.lua$')then
         local v={needsTargets=function()return false end,clearPrewarm=function()end,prewarm=function()return true end}
         function v.configureThermal(options)active.options=options;v.nativeConfigured=true end
+        function v.dedicated(mode)return mode==3 end
+        function v.applied(s)return s.vision~=nil end
         function v.apply(s)active.session=s;s.vision={native=true};active.owned=true;active.entryClock=f.state().clock;return true end
         function v.update(s)
             assert(f.state().pc.view==s.camera,'native bootstrap must follow actual SetViewTarget')

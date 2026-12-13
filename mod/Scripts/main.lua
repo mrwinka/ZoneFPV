@@ -68,6 +68,7 @@ local anomalyNoise=dofile(here..'anomaly_noise.lua')
 local anomalyStyle=anomalyNoise.load(root)
 local teleportGuard=dofile(here..'teleport_guard.lua')
 local worldDistance=dofile(here..'world_distance.lua')
+local aerialLandscape=dofile(here..'aerial_landscape.lua')
 local distanceSelection=worldDistance.load(root)
 local worldFreeze=dofile(here..'world_freeze.lua')
 local droneCollision=dofile(here..'drone_collision.lua')
@@ -445,7 +446,12 @@ local function executeCommand(command)
     if option then
         local previous=options.noclip
         local saved=worldOptions.save(root,options,option,value=='1')
-        if saved and session and previous~=options.noclip then exit('noclip changed; re-enter FPV') end
+        if not saved then return false end
+        if session and previous~=options.noclip then
+            exit('noclip changed; re-enter FPV')
+            return true,'noclip_reenter'
+        end
+        if option=='god'then return true,value=='1'and 'god_on'or 'god_off'end
         return saved
     end
     local analogValue=command:match('^FPVAnalog ([01])$')
@@ -731,15 +737,17 @@ exit=function(reason)
     restore('drone combat proxy',function() droneCombat.restore(s) end)
     restore('teleport trigger overlaps',function() teleportGuard.restore(s) end)
     restore('sensor vision',function()
-        if s.nativeVisionDebt then
-            lastVisionRestore={mode=s.visionApplied or 0,ok=false,stats={nativeDebt=s.nativeVisionDebt,restored=false}}
-            log('Vision handoff with retained native debt; restoration not acknowledged');return
-        end
         local started=clock()
-        local mode=s.vision and s.vision.mode or 0
+        local mode=s.vision and s.vision.mode or s.visionApplied or 0
         local updateMaxMs=s.vision and s.vision.maxMs or 0
         local ok,result=pcall(vision.restore,s)
-        lastVisionRestore={mode=mode,ms=(clock()-started)*1000,updateMaxMs=updateMaxMs,ok=ok,stats=ok and result or nil}
+        local stats=ok and result or nil
+        if s.nativeVisionDebt then
+            stats=stats or {}
+            stats.nativeDebt=s.nativeVisionDebt;stats.restored=false
+            log('Vision handoff with retained native debt; native restoration not acknowledged')
+        end
+        lastVisionRestore={mode=mode,ms=(clock()-started)*1000,updateMaxMs=updateMaxMs,ok=ok and not s.nativeVisionDebt,stats=stats}
         if not ok then error(result)end
     end)
     restore('drone flashlight',function() droneFlashlight.restore(s) end)
@@ -750,6 +758,9 @@ exit=function(reason)
     end)
     if experimentalWorld then restore('experimental world cache',function() experimentalWorld:finish(s) end) end
     restore('player exposure and audio',function() playerGuard.restore(s) end)
+    restore('aerial landscape',function()
+        aerialLandscape.restore(s,current.world,clock(),function()return ownerContext.same(ownerEpoch.current,current)end,log)
+    end)
     restore('world distance',function() worldDistance.restore(s,log) end)
     restore('thermal depth order',function()if visualGuard.restoreThermalOrder then visualGuard.restoreThermalOrder(s)end end)
     restore('camera effects and concussion recovery',function() visualGuard.beginRecovery(s,clock()) end)
@@ -796,6 +807,9 @@ local function deferRecovery(lease)
 end
 local function recoverFreshLeases(current)
     if not current then return end
+    pcall(function()
+        aerialLandscape.recover(current.world,clock(),function()return ownerEpoch.current==current end,log)
+    end)
     if worldDistance.hasRangeDebt()then
         pcall(function()worldDistance.restoreRangesFresh(helpers.GetKismetSystemLibrary(),current.pc,log,function()return ownerEpoch.current==current end)end)
     end
@@ -956,7 +970,7 @@ local function quarantineActions(now)
 end
 abandonContext=function(reason,current)
     local s=session;session=nil
-    if s then worldDistance.detachRender(s)end
+    if s then worldDistance.detachRender(s);aerialLandscape.retire(s)end
     thermalDiagnostics:cancel('owner_context_retired')
     local function attempt(label,fn)
         local ok,err=pcall(fn)
@@ -1074,7 +1088,8 @@ local function contextBarrier(now)
 end
 local function updateThermalRenderOrder(s)
     if not visualGuard.updateThermalOrder then return end
-    local selected=vision.dedicated and vision.dedicated(activeVisionMode(s))
+    local stencilMode=vision.usesStencil or vision.dedicated
+    local selected=stencilMode and stencilMode(activeVisionMode(s),s)
     local status=vision.nativeStatus and vision.nativeStatus(s)
     local retained=vision.pendingExit and vision.pendingExit(s)and not(status and status.cameraRowRemoved==true)
     local ok,why=visualGuard.updateThermalOrder(s,system,selected or retained)
@@ -1093,7 +1108,18 @@ local function applyCameraEffects(s)
             vision.restore(s)
             if s.vision then return end -- retained restoration debt still owns the camera
             s.analogState=s.analogState or {}
-            local ok,err=pcall(analog.apply,s.camera.CameraComponent,cfg.analog_enabled,cfg.analog_style,s.analogState)
+            local ok,err=pcall(function()
+                local camera=s.camera.CameraComponent
+                analog.apply(camera,cfg.analog_enabled,cfg.analog_style,s.analogState)
+                -- Keep DLSS on its velocity path even with effectively no
+                -- blur. The value lives on the private FPV camera only.
+                local settings=camera.PostProcessSettings
+                if settings then
+                    settings.MotionBlurAmount=.01
+                    settings.bOverride_MotionBlurAmount=true
+                    camera.PostProcessBlendWeight=1
+                end
+            end)
             if not ok then
                 if s.analogError~=tostring(err)then log('Analog effect unavailable: '..tostring(err));s.analogError=tostring(err)end
                 return
@@ -1111,7 +1137,6 @@ local function applyCameraEffects(s)
     end
 end
 local function protectEntry(s,p)
-    s.entryProtectionStarted=true
     markStage('entry cosmetic player')
     -- Capture the actual entry body before presentation guards hide equipment
     -- or the protected real pawn moves with the drone's simulation anchor.
@@ -1128,6 +1153,7 @@ local function protectEntry(s,p)
     markStage('entry AI guard')
     if not effectiveCombat.reaction then aiGuard.start(s,system,log) end
     markStage('entry exposure guard')
+    s.experimentOptions=experiments
     playerGuard.update(s)
     markStage('entry UI guard')
     playerUI.update(s,clock(),gameplay,p.menu)
@@ -1149,8 +1175,7 @@ local function holdEntry(s)
     -- MOVE_None holds the body; the game's custom movement component still
     -- owns native position/simulation housekeeping. Preserve its entry tick.
 end
-local function commitEntry(s,p,prepared)
-    if not s.entryProtectionStarted then protectEntry(s,p)end
+local function commitEntry(s,p)
     markStage('entry flight setup')
     local rotation=s.entryRotation
     s.flight=s.flight or flight.new(s.origin,rotation.Yaw)
@@ -1178,7 +1203,7 @@ local function commitEntry(s,p,prepared)
     playerGuard.suppress(s)
     if effectiveCombat.reaction and not s.combat.reactionReady then aiGuard.start(s,system,log) end
     markStage('entry world observer')
-    if not s.worldExperiments then experimentalWorld=worldExperiments.new(system,log)end
+    experimentalWorld=worldExperiments.new(system,log)
     experimentalWorld:begin(s,observationOptions)
     log('Scanner: characters='..tostring(observationOptions.characters==true)..
         ' visionTargets='..tostring(observationOptions.visionTargets==true)..' visionMode='..tostring(activeVisionMode(s)))
@@ -1189,23 +1214,26 @@ local function commitEntry(s,p,prepared)
     s.hud=s.pc:GetHUD()
     if valid(s.hud) then s.hudIdentity=ownerContext.identity(s.hud);s.hudVisible=s.hud.bShowHUD;s.hud.bShowHUD=false end
     holdEntry(s)
-    -- Commit both camera effects before exposing the first drone frame.
-    if not prepared then
-        if vision.nativeConfigured then s.pc:SetViewTargetWithBlend(s.camera,0,0,0,false);s.thermalViewTick=sensorFrame end
-        applyCameraEffects(s)
-        vision.update(s,clock())
-        if not vision.nativeConfigured then s.pc:SetViewTargetWithBlend(s.camera,0,0,0,false)end
+    -- Thermal preparation needs a selected camera, but flight does not
+    -- depend on that preparation. The normal flight tick advances it.
+    local thermal=vision.dedicated and vision.dedicated(activeVisionMode(s),s)
+    if vision.nativeConfigured then
+        s.pc:SetViewTargetWithBlend(s.camera,0,0,0,false);s.thermalViewTick=sensorFrame
     end
-    s.thermalEntryPending=nil;s.entryPresented=true
+    applyCameraEffects(s)
+    if not thermal then vision.update(s,clock())end
+    if not vision.nativeConfigured then
+        s.pc:SetViewTargetWithBlend(s.camera,0,0,0,false)
+    end
+    s.entryPresented=true
     s.entryPresentedClock=clock()
+    s.presentationFrame=sensorFrame
     -- One-time camera/payload preparation is not flight simulation time.
     s.lastWorldTime=gameplay:GetTimeSeconds(s.pc);s.lastRealTime=clock()
     lastToggle=clock()
     log('FPV active. Use the assigned pilot action to return and reset action to return the drone to launch. Controller calibration '..(calibration and 'loaded' or 'DEFAULT AETR'))
-    log(string.format('FPV transition phase=presented mode=%d elapsed_ms=%.3f after_native_ms=%.3f',
-        s.visionApplied or 0,(clock()-(s.entryRequestClock or s.entryPresentedClock))*1000,
-        s.nativeActiveClock and(clock()-s.nativeActiveClock)*1000 or 0))
-    log('ZoneFPV 0.3.0 RC3 runtime correction: EngineTick-only native work; streaming reserve; prior RC3 protections retained.')
+    log(string.format('FPV transition phase=presented mode=%d elapsed_ms=%.3f',
+        s.visionApplied or 0,(clock()-(s.entryRequestClock or s.entryPresentedClock))*1000))
     -- Exactly one bounded trigger probe after successful entry. No trigger is
     -- shipped; absent/malformed requests never load the native diagnostic.
     local diagnosticOK=pcall(thermalDiagnostics.arm,thermalDiagnostics,s,sensorFrame)
@@ -1266,9 +1294,18 @@ local function enter(p)
     selectedWeather=nil
     local position=meters(cm:GetCameraLocation())
     local rotation=cm:GetCameraRotation()
-    if not valid(cameraClass) then cameraClass=StaticFindObject('/Script/Engine.CameraActor') end
+    if not valid(cameraClass) then
+        cameraClass=StaticFindObject('/Script/Engine.CameraActor')
+        if not valid(cameraClass) then
+            local template=StaticFindObject('/Script/Engine.Default__CameraActor')
+            local candidate=valid(template) and template:GetClass()
+            if valid(candidate) and candidate:GetFullName():gsub(':','.'):match(' /Script/Engine%.CameraActor$')then
+                cameraClass=candidate
+            end
+        end
+    end
     if not valid(cameraClass) then error('CameraActor class missing') end
-    local s={entryRequestClock=entryRequestStarted,mode=cfg.flight_mode,noclip=options.noclip and not weaponSettings.hasKamikaze(armament.mode),weaponMode=armament.mode,cameraDown=false,visionEnabled=not holdMode('vision',8),pilotHoldOwned=pilotHoldPending,pc=pc,pawn=pc.Pawn,previousView=pc:GetViewTarget(),origin=position,
+    local s={entryRequestClock=entryRequestStarted,mode=cfg.flight_mode,noclip=options.noclip,weaponMode=armament.mode,cameraDown=false,visionEnabled=not holdMode('vision',8),pilotHoldOwned=pilotHoldPending,pc=pc,pawn=pc.Pawn,previousView=pc:GetViewTarget(),origin=position,
         world=pc:GetWorld(),lastWorldTime=gameplay:GetTimeSeconds(pc),lastRealTime=clock()}
     s.ownerContext=ownerContext.capture(pc)
     if not s.ownerContext then log('Player ownership unavailable; FPV entry deferred');return end
@@ -1276,9 +1313,8 @@ local function enter(p)
     thermalScopeSerial=thermalScopeSerial+1;s.thermalScopeEpoch='fpv-'..ownerEpoch.generation..'-'..thermalScopeSerial
     session=s -- enables rollback if any subsequent call fails
     refreshObservationOptions()
-    local preparing=vision.dedicated and vision.dedicated(activeVisionMode(s))
     s.entryRotation=rotation
-    if not preparing then protectEntry(s,p)end
+    protectEntry(s,p)
     local halfYaw=math.rad(rotation.Yaw)*0.5
     local transform={Translation=vec(position),Rotation={X=0,Y=0,Z=math.sin(halfYaw),W=math.cos(halfYaw)},Scale3D={X=1,Y=1,Z=1}}
     s.camera=gameplay:BeginDeferredActorSpawnFromClass(s.pawn,cameraClass,transform,1,s.pawn,0)
@@ -1288,30 +1324,14 @@ local function enter(p)
     s.camera.CameraComponent:SetFieldOfView(cfg.fov)
     s.camera.CameraComponent.bConstrainAspectRatio=false
     s.camera:SetActorEnableCollision(false)
-    if preparing then
-        -- Native writer authority proves the actually selected view. Stage an
-        -- exact character-pose camera first; do not expose flight controls,
-        -- scanner/OSD, hidden equipment, anchor movement or payload yet.
-        s.flight=flight.new(position,rotation.Yaw)
-        s.thermalEntryPending=true;s.thermalEntryMode=activeVisionMode(s)
-        s.thermalEntryStarted=clock()
-        local originOK,origin=pcall(function()return meters(s.pawn:K2_GetActorLocation())end)
-        if originOK then s.thermalEntryPawnPosition=origin end
-        cameraMoveNoSweep(s.camera,vec(position),rotation)
-        local readFov,fov=pcall(function()return cm:GetFOVAngle()end)
-        if readFov and type(fov)=='number'and fov>1 and fov<179 then s.camera.CameraComponent:SetFieldOfView(fov)end
-        holdEntry(s)
-        experimentalWorld=worldExperiments.new(system,log);experimentalWorld:begin(s,observationOptions)
-        s.pc:SetViewTargetWithBlend(s.camera,0,0,0,false);s.thermalViewTick=sensorFrame
-        applyCameraEffects(s);vision.update(s,clock())
-        log('Vision: preparing selected thermal camera before FPV presentation')
-        return
-    end
-    commitEntry(s,p,false)
+    commitEntry(s,p)
+end
+local function collisionEnabled(s)
+    return not s.noclip and (cfg.collision or weaponSettings.hasKamikaze(s.weaponMode))
 end
 local function collide(s,old)
     if not session or session.pendingDetonation then return false end
-    if not weaponSettings.hasKamikaze(session.weaponMode)and(not cfg.collision or session.noclip)then return end
+    if not collisionEnabled(session)then return end
     local dynamics=cfg.aircraftPhysics and cfg.aircraftPhysics.enabled
     local yes,hit
     if dynamics then
@@ -1359,7 +1379,7 @@ local function collide(s,old)
 end
 local function attitudeClearance(s)
     if not session then return false end
-    if not weaponSettings.hasKamikaze(session.weaponMode)and(session.noclip or not cfg.collision)then return true end
+    if not collisionEnabled(session)then return true end
     if not(cfg.aircraftPhysics and cfg.aircraftPhysics.enabled)then return true end
     return droneCollision.rotationClear(system,session,vec(s.p),aircraftPhysics.collisionEnvelope(s,cfg))
 end
@@ -1419,8 +1439,15 @@ local function update()
     if session then
         markStage('world distance')
         local updating=session
-        local _,distanceReason=worldDistance.update(updating,system,distanceSelection,log,tickNow,resourceGuard.streamingLimited~=false,resourceGuard.sample,resourceGuard.level>=2,function()return session==updating end)
+        local function currentFlight()return session==updating and ownerEpoch.current==current end
+        local sample=resourceGuard.sample
+        local _,distanceReason=worldDistance.update(updating,system,distanceSelection,log,tickNow,resourceGuard.streamingLimited~=false,sample,resourceGuard.level>=2,currentFlight)
         if session~=updating or distanceReason=='owner_retired'then return end
+        markStage('aerial landscape')
+        local admit=resourceGuard.level<2 and sample and sample.known==true
+            and type(sample.ram)=='number'and sample.ram>=256 and type(sample.commit)=='number'and sample.commit>=512
+        aerialLandscape.update(updating,system,current.world,tickNow,admit,currentFlight,log,distanceSelection)
+        if not currentFlight()then return end
     end
     worldDistance.publishFeedback(root,session,distanceSelection,tickNow)
     markStage('vision prewarm')
@@ -1470,11 +1497,13 @@ local function update()
     end
     markStage('input and actions')
     local actionPacket,actionReason=readActions()
+    markStage('controller sample')
     local p,inputReason,inputSample=packet(actionPacket)
     if p and pdaOpen then
         local held={};for k,v in pairs(p)do held[k]=v end
         held.menu=true;p=held
     end
+    markStage('action eligibility')
     local allowed=actionsAllowed(p)
     -- An expired action exchange is not a physical release when this callback's
     -- independently fresh controller packet still witnesses the owned switch.
@@ -1488,6 +1517,7 @@ local function update()
     end
     local pilotPause=session and session.pilotHoldOwned and p and p.connected==true and not p.staleInput
         and(p.menu or p.paused or not p.focused or actionPacket and actionPacket.active==false)
+    markStage('action dispatch')
     local held=heldActions:update(actionPacket,allowed,tickNow,actionModes,pilot.keys,suspended,
         session and p and (p.menu or p.paused),pilotPause)
     if actionPacket and actionPacket.ready then actionChannelSeen=true end
@@ -1581,45 +1611,8 @@ local function update()
         exit('world changed');return
     end
     if not same(s.pc.Pawn,s.pawn) or not same(s.pc:GetWorld(),s.world) then exit('pawn/world changed');return end
-    if s.thermalEntryPending then
-        -- A real selected-camera generation prepares before any flight
-        -- presentation. No old scope, worker loop or fake readiness is used.
-        if not allowed or p.staleInput or activeVisionMode(s)~=s.thermalEntryMode then
-            exit('thermal preparation canceled');return
-        end
-        if not same(s.pc:GetViewTarget(),s.camera)then exit('thermal preparation view changed');return end
-        local positionOK,position=pcall(function()return meters(s.pawn:K2_GetActorLocation())end)
-        local origin=s.thermalEntryPawnPosition
-        if positionOK and origin and (position.x-origin.x)^2+(position.y-origin.y)^2+(position.z-origin.z)^2>25 then
-            exit('external teleport: thermal preparation canceled');return
-        end
-        if not valid(s.movement)then exit('character movement unavailable');return end
-        if s.movement.MovementMode~=0 then s.movement:StopMovementImmediately();s.movement:DisableMovement()end
-        local alive,hp=pcall(function()return s.pawn:GetHP()end)
-        if alive and type(hp)=='number'and hp<=0 then exit('player died during thermal preparation');return end
-        local now=gameplay:GetTimeSeconds(s.pc);local realNow=clock()
-        local gap=now-s.lastWorldTime;s.lastWorldTime=now;s.lastRealTime=realNow
-        if gap<0 then exit('world time reset');return end
-        if gap>1 then exit('frame stall over one second during thermal preparation');return end
-        if realNow-s.thermalEntryStarted>30 then exit('thermal preparation timed out');return end
-        markStage('thermal entry preparation')
-        experimentalWorld:update(s,observationOptions,0,realNow)
-        applyCameraEffects(s)
-        local updated,why=pcall(vision.update,s,realNow)
-        if not updated then exit('error; thermal entry '..tostring(why));return end
-        updateThermalRenderOrder(s)
-        local status=vision.nativeStatus(s)
-        if status and status.active==true and status.state=='active'then
-            s.nativeActiveClock=clock()
-            log(string.format('FPV transition phase=native_active mode=%d elapsed_ms=%.3f',s.visionApplied or 0,
-                (s.nativeActiveClock-(s.entryRequestClock or s.thermalEntryStarted))*1000))
-            commitEntry(s,p,true)
-        elseif status and(status.state=='debt'or status.state=='unavailable')then
-            log('Vision: selected thermal preparation failed: '..tostring(status.reason or status.state))
-            exit('thermal preparation unavailable')
-        end
-        return -- no battery/flight/payload/OSD work before acknowledged activation
-    end
+    local healthOK,hp=pcall(function()return s.pawn:GetHP()end)
+    if healthOK and type(hp)=='number'and hp<=0 then exit('player died');return end
     local destination=teleportGuard.update(s)
     if destination then
         teleportGuard.handoff(s,destination)
@@ -1666,6 +1659,12 @@ local function update()
     if dt>0.1 and not inputPaused and (not s.nextStallLog or clock()>=s.nextStallLog) then
         log(string.format('Long frame %.3fs; speed=%gx; Acro rotation catches up',dt,cfg.speed_preset))
         s.nextStallLog=clock()+10
+    end
+    -- The world clock reports the entry callback cost on its NEXT tick.
+    -- Do not replay a quarter second of stick input on the first visible frame.
+    if s.presentationFrame and sensorFrame>s.presentationFrame then
+        s.presentationFrame=nil
+        if dt>.05 and dt<=1 then dt=math.min(dt,1/60)end
     end
     if resetRequested and not inputPaused then
         resetRequested=false
@@ -1728,6 +1727,10 @@ local function update()
     -- to the completed flight position before checking incoming attack damage.
     readings=experimentalWorld:hazards(s,experiments,experimentalDelta,priorPosition)
     droneCombat.update(s,combatOptions(s),experimentalDelta,realNow)
+    if playerGuard.radiationDamage then
+        local amount=playerGuard.radiationDamage(s,experiments,experimentalDelta)
+        if amount>0 then droneCombat.damage(s,amount,'radiation')end
+    end
     if experiments.anomalyDamage and (readings.anomalyDamageAmount or 0)>0 then
         droneCombat.damage(s,readings.anomalyDamageAmount,'anomaly')
     end
@@ -1764,7 +1767,9 @@ local function update()
     -- Callbacks can share a world-time sample, and menus/focus hold physics.
     -- Do not dirty the camera's scene transform when no flight/tilt change occurred.
     if (dt>0 and not inputPaused) or s.cameraDirty or s.appliedCameraTilt~=cfg.camera_tilt then
-        cameraMoveNoSweep(s.camera,vec(flight.camera_position(s.flight,s.cameraDown,cfg.radius)),flight.camera_rotation(s.flight,cfg.camera_tilt,s.cameraDown))
+        local view=flight.camera_sample(s.flight,cfg.step)
+        local rotation=flight.camera_rotation(view,cfg.camera_tilt,s.cameraDown)
+        cameraMoveNoSweep(s.camera,vec(flight.camera_position(view,s.cameraDown,cfg.radius)),rotation)
         s.cameraDirty=false;s.appliedCameraTilt=cfg.camera_tilt
     end
     -- Weather/region scripts can replace the view target without ending FPV.
@@ -1776,12 +1781,15 @@ local function update()
         playerUI.update(s,realNow,gameplay,p.menu)
         regionalFog.update(s,realNow,selectedWeather=='Clearly')
         s.nextPlayerGuard=realNow+0.1
+    else
+        playerUI.suppress(s,realNow)
     end
     markStage('camera effects')
     visualGuard.update(s,realNow,system,options.npcs,selectedWeather=='Clearly')
     markStage('sensor vision')
     local sensorOK,sensorError=pcall(vision.update,s,realNow)
     if not sensorOK then vision.restore(s);log('Vision disabled after error: '..tostring(sensorError))end
+    if sensorOK and vision.useCompatibleMode then vision.useCompatibleMode(s,activeVisionMode(s))end
     updateThermalRenderOrder(s)
     markStage('telemetry publication')
     publishTelemetry(realNow,s)
@@ -1850,7 +1858,7 @@ local function pump()
         local ok,err=xpcall(function()
             update()
             markStage('audio publication')
-            publishAudio(clock(),session~=nil and not session.thermalEntryPending and not session.inputPaused,session and session.flight and session.flight.thrust or 0,cfg.gravity*cfg.thrust_to_weight)
+            publishAudio(clock(),session~=nil and not session.inputPaused,session and session.flight and session.flight.thrust or 0,cfg.gravity*cfg.thrust_to_weight)
         end,debug.traceback)
         diagnosticEngineTick=false -- also reset after any thrown update
         if not ok then
@@ -1884,7 +1892,7 @@ local function pump()
                     view.ownershipMs or 0,view.iconsMs or 0,view.poolMs or 0,view.settersMs or 0)
             end
             log(string.format('Slow callback total_ms=%.3f mode=%s stages=%s',elapsed,
-                session and(session.thermalEntryPending and'thermal_entry'or session.thermalExitReason and'thermal_exit'or'flight')or'character',table.concat(values,'; '))..scanner)
+                session and(session.thermalExitReason and'thermal_exit'or'flight')or'character',table.concat(values,'; '))..scanner)
         end
         if clock()>=perfNext then
             perfNext=clock()+10
@@ -1976,4 +1984,4 @@ end
 local scheduled=scheduler.start(pump,0.004)
 log(scheduled and 'Camera scheduler: EngineTick only / one Lua callback per frame / 4 ms minimum' or 'Camera scheduler failed; install runtime settings and see dispatch error above')
 log('Loaded. Configure pilot, reset and artifact collection actions in the menu. Input bridge required; physics 240 Hz.')
-log('Local RC3 repeat-flight correction / cached ready palette; fair body-first thermal coverage; streaming reserve.')
+log('ZoneFPV 0.3.0 RC4: thermal effects initialize during FPV flight.')

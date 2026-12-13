@@ -9,11 +9,12 @@ local function token()
     nextToken=math.max(nextToken+1,math.floor(os.clock()*1000000),1)
     return nextToken
 end
-local function status(root)
-    local file=io.open(root..'native-combat-status.txt','rb')
+local function status(root,service)
+    local file=io.open(root..'native-'..service..'-status.txt','rb')
     if not file then return nil,'native status unavailable' end
     local text=file:read(256);local extra=file:read(1);file:close()
     if extra then return nil,'native status exceeds limit' end
+    if type(text)~='string' then return nil,'native status unavailable' end
     local ready,active,token,incoming,hits,total,source,code,buttstockHits=text:match('^ZFPVN7 ([01]) ([01]) (%d+) (%d+) (%d+) ([%d%.eE%+%-]+) (%d+) (%d+) (%d+)%s*$')
     if ready==nil then
         ready,active,token,incoming,hits,total,source,code=text:match('^ZFPVN7 ([01]) ([01]) (%d+) (%d+) (%d+) ([%d%.eE%+%-]+) (%d+) (%d+)%s*$')
@@ -58,8 +59,10 @@ local function concussionSourceStatus(root)
     end
     return {ready=ready==1,active=active==1,token=id,matched=matched,removed=removed,code=code}
 end
-function M.new(root,loader)
+function M.new(root,loader,radiationSource)
     assert(type(root)=='string' and #root>0,'native bridge root unavailable')
+    assert(radiationSource==nil or uint(radiationSource,255) and radiationSource>0,'invalid radiation source')
+    local service=radiationSource and 'radiation' or 'combat'
     loader=loader or (package and package.loadlib)
     local funcs={}
     local client={root=root}
@@ -67,15 +70,15 @@ function M.new(root,loader)
         if self.opened then return true end
         if type(loader)~='function' then return false,'package.loadlib unavailable' end
         for _,name in ipairs(exported) do
-            local fn,err=loader(root..'ZoneFPVNative.dll','zonefpv_combat_'..name)
+            local fn,err=loader(root..'ZoneFPVNative.dll','zonefpv_'..service..'_'..name)
             if type(fn)~='function' then return false,'native '..name..': '..tostring(err) end
             funcs[name]=fn
         end
         -- Remove a previous process's report before testing this loaded module.
-        os.remove(root..'native-combat-status.txt')
+        os.remove(root..'native-'..service..'-status.txt')
         local ok,err=pcall(funcs.init)
         if not ok then return false,tostring(err) end
-        local report,why=status(root)
+        local report,why=status(root,service)
         if not report or not report.ready then return false,why or ('native profile rejected (code '..report.code..')') end
         self.opened=true;return true
     end
@@ -84,14 +87,16 @@ function M.new(root,loader)
         local got,address=pcall(function()return pawn:GetAddress()end)
         if not got or not uint(address,0x7fffffffffff) or address<0x10000 or address%8~=0 then return false,'native pawn address unavailable' end
         self.token=token()
-        local file,why=io.open(root..'native-combat-control.txt','wb')
+        local file,why=io.open(root..'native-'..service..'-control.txt','wb')
         if not file then return false,tostring(why) end
-        local written=file:write(string.format('ZFPVN7 %d %x\n',self.token,address))
+        local frame=radiationSource and string.format('ZFPVNR1 %d %x %d\n',self.token,address,radiationSource)
+            or string.format('ZFPVN7 %d %x\n',self.token,address)
+        local written=file:write(frame)
         local closed=file:close()
         if not written or not closed then return false,'native control write failed' end
         local armed,failure=pcall(funcs.arm)
         if not armed then return false,tostring(failure) end
-        local report,detail=status(root)
+        local report,detail=status(root,service)
         if not report or not report.ready or not report.active or report.token~=self.token then
             pcall(funcs.disarm);return false,detail or ('native arm rejected (code '..report.code..')')
         end
@@ -106,7 +111,7 @@ function M.new(root,loader)
         self.elapsed=0
         ok,err=pcall(funcs.poll)
         if not ok then return nil,tostring(err) end
-        local report,why=status(root)
+        local report,why=status(root,service)
         if not report then return nil,why end
         if report.token~=self.token then return nil,'native session identity changed' end
         if not report.active or report.code~=0 then self:disarm();return nil,'native receiver changed (code '..report.code..')' end

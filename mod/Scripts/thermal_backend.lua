@@ -96,6 +96,12 @@ function M.new(dispatch,options)
         if not g or g.stage~='armed'or g.stopping or pending then return false end
         g.stage='cameraStage';return true
     end
+    function self:selectMode(mode)
+        if not supported[mode]or not g or g.stage~='active'or g.stopping then return false end
+        -- Applied on the existing EngineTick pump using the same owned row.
+        g.selectedMode=mode
+        return true
+    end
     function self:start(scope,mode)
         if g or serial>=M.MAX_GENERATIONS or not supported[mode]or not port.available
             or not port:setScope(scope)then return false,'busy/unsupported/native unavailable'end
@@ -1431,6 +1437,15 @@ function M.new(dispatch,options)
                 if options.eventDrivenFields==true then g.lastCameraAudit=lastNow;g.nextAudit=lastNow+M.EVENT_CAMERA_SECONDS end
             end;return
         elseif stage=='active'then
+            if g.selectedMode and g.selectedMode~=g.mode then
+                local mode,mark=g.selectedMode,g.control
+                g.paletteInFlight=true
+                local ok,why=port:camera(g.id,'activate',g.pp.object,mode)
+                if g.control~=mark then return end
+                g.paletteInFlight=nil
+                if ok then g.mode=mode else stop(why or 'camera palette change')end
+                return
+            end
             if now>=g.nextAudit then
                 local mark=g.control;local ok,why=port:camera(g.id,'verify',g.pp.object,g.mode)
                 if g.control~=mark then return end
@@ -1865,10 +1880,12 @@ function M.new(dispatch,options)
             end
         end
         for _,entry in ipairs(g and g.fieldAssignments or{})do if entry.batchAssign then batchPending=batchPending+1 end end
-        return {state=g and g.stage or 'idle',reason=g and g.reason,generation=g and g.id,
+        return {state=g and g.stage or 'idle',reason=g and g.reason,generation=g and g.id,mode=g and g.mode,
             archiveRemaining=g and g.archiveRemaining or quarantinedFieldDebt,archiveReclaimed=g and g.archiveReclaimed or 0,
             archiveActiveOwned=g and g.archiveActiveOwned or nil,
-            active=g~=nil and g.stage=='active',records=g and #g.records or 0,groups=g and #g.groups or 0,
+            active=g~=nil and g.stage=='active',palettePending=g~=nil and
+                (g.paletteInFlight==true or g.selectedMode~=nil and g.selectedMode~=g.mode),
+            records=g and #g.records or 0,groups=g and #g.groups or 0,
             fieldOnly=options.fieldOnly==true,eventDrivenFields=options.eventDrivenFields==true,
             backgroundRootLimit=backgroundRootLimit,backgroundPartLimit=backgroundPartLimit,components=g and g.components or 0,
             liveRecords=used.liveRecords,liveRoots=used.liveRoots,backgroundRecords=used.backgroundRecords,backgroundRoots=used.backgroundRoots,
@@ -1891,6 +1908,9 @@ function M.new(dispatch,options)
             lastBatchFailure=g and g.lastBatchFailure or nil,
             groupSerial=g and g.groupSerial or 0,groupCapSkips=g and g.groupCapSkips or 0,
             claims=st.claims,cells=st.cells,cleanupDebt=st.debt,quarantined=st.quarantined,
+            bootstrapRetentionOnly=g~=nil and g.stage=='debt' and g.reason=='quarantined retention'
+                and not g.cameraAttempted and g.cameraRemoved==true and g.encodersNeutralized==true
+                and st.claims==0 and st.debt==0 and st.quarantined==1,
             rootCleanupDebt=rootDebt,encodersNeutralized=g~=nil and g.encodersNeutralized==true or g==nil and lastCleanup~=nil and lastCleanup.neutralized==true,
             componentCleanupDebt=componentDebt,pendingComponentCleanup=g and math.max(0,#g.componentCleanup-g.componentCleanupHead+1)or 0,
             componentRetirements=g and g.componentRetirements or 0,

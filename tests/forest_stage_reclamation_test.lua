@@ -147,4 +147,24 @@ test('prospective-detail-floor-finishes-admitted-partial-rows',function()
  assert(f.s.farDistanceRamp.selection==6 and f.component.enabled)
  f.close()
 end)
+test('tail-only settled reserve recovers detail to selected 10x',function()
+ local f=fixture()
+ local used=622613 -- Match the 163819 unused indices in the flight log.
+ local sample={used=used,projectedObjects=used,objectSettled=false,reusableKnown=false,capacityState=2}
+ for i=0,180 do f.tick(i/10,sample)end
+ assert(f.s.farDistanceRamp.selection==6 and f.s.distanceRamp.selection==0)
+ local held=f.M.feedback(f.s,6)
+ assert(held.limitKind==1 and f.M.encodeFeedback(held,99):match('^ZFPVWD5'))
+ sample.objectSettled=true
+ for i=181,450 do f.tick(i/10,sample)end
+ local applied=f.M.feedback(f.s,6)
+ assert(applied.selected==6 and applied.effective==6 and applied.farMilli==10000 and not applied.limited)
+ sample.used=718000;sample.projectedObjects=718000
+ for i=451,470 do f.tick(i/10,sample)end
+ assert(f.s.distanceRamp.selection==6,'reaching the lower admission margin must not undo existing coverage')
+ sample.used=722000;sample.projectedObjects=722000
+ f.tick(47.1,sample)
+ assert(f.s.distanceRamp.selection==0 and f.s.farDistanceRamp.selection==0,'hard reserve must still restore native ranges')
+ f.close()
+end)
 print('PASS '..n..' large-stage admission groups; official resource observations plus injected world bindings; no async allocation/GPU completion claim')

@@ -127,5 +127,22 @@ test('changed-or-ambiguous-owned-plan-cannot-rebase-gap-proof',function()
  end
 end)
 
+test('brief-missing-reading-preserves-confirmed-selected-forest',function()
+ local f,t=ready()
+ t=t+.1;f.tick(t,healthy())
+ local a=f.s.worldDistance.treeArea.object.__raw
+ local p=snapshot(f)
+ for _,dt in ipairs({1.1,1.9,2.8})do
+  f.tick(t+dt,healthy({observed=t,seq=math.floor(t*10000)+1}))
+  assert(f.s.farDistanceRamp.selection==6 and f.values[far]==10 and a.enabled and not a.dead)
+  noIncreases(f,p)
+ end
+ f.tick(t+2.9,healthy())
+ assert(f.s.farDistanceRamp.selection==6 and f.values[far]==10)
+ f.tick(t+6.1,healthy({observed=t+2.9}))
+ assert(f.s.farDistanceRamp.selection==0,'a stale sample cannot extend the confirmed reserve window')
+ f.close()
+end)
+
 assert(n>0,'Unknown observation-gap case')
 print('PASS '..n..' observation-gap groups; actual world module, no residency/GPU claim')

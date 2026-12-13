@@ -189,5 +189,10 @@ float detail = textureDetail + roughnessDetail + seamDetail + volumeDetail;
 // Smooth compression retains gradients at either end. No flat class/optical
 // cap erases detail or creates a white plateau; every palette shares the field.
 float heat = clamp(bodyHeat + heatSpan * detail / (1.0 + abs(detail)), .04, .985);
-float3 target = thermal.Palette(heat, mode);
+// Selective-colour palettes keep the background neutral. Every confirmed
+// target surface uses their warm gradient, including cooler clothing/gear.
+float paletteHeat = heat;
+if (mode == 8) paletteHeat = lerp(.74, .98, heat);
+if (mode == 11) paletteHeat = lerp(.76, .98, heat);
+float3 target = thermal.Palette(paletteHeat, mode);
 return saturate(target);

@@ -10,7 +10,7 @@ local function fixture()
     local s,post,original,component=f.session();local state={loads={},offers={},audits=0,auditRows={},componentOffers={},view=false,admitted=true,scopeReads=0,steps=0}
     local model={state='idle'}
     function model:start(scope,mode)check(self.state=='idle');self.state='begin';self.mode=mode;self.progress=0;state.starts=(state.starts or 0)+1;return true end
-    function model:status()return {state=self.state,active=self.state=='active',fieldOnly=true,cleanupAcknowledged=self.state=='idle',encodersNeutralized=self.neutralized==true,cameraRowRemoved=self.removed==true,reason=self.reason}end
+    function model:status()return {state=self.state,mode=self.mode,active=self.state=='active',fieldOnly=true,cleanupAcknowledged=self.state=='idle',encodersNeutralized=self.neutralized==true,cameraRowRemoved=self.removed==true,reason=self.reason,bootstrapRetentionOnly=self.bootstrapRetentionOnly}end
     function model:step()
         state.steps=state.steps+1
         if self.state=='begin'then self.progress=self.progress+1;if self.progress==3 then self.state='armed'end
@@ -73,6 +73,71 @@ end
 local passed=0
 local focus=os.getenv('ZONEFPV_VISION_INTEGRATION_FOCUS')
 local function test(name,fn)if focus and not name:find(focus,1,true)then return end;fn();passed=passed+1;print('PASS '..name)end
+test('compatible thermal applies every palette after native startup refusal',function()
+    local a=fixture()
+    local s=a.session
+    a.options.driver.hello=function()return false,'incompatible UE4SS fixture'end
+    a.view=true
+    check(vision.apply(s,3,f.log));a.run(12)
+    check(vision.nativeStatus(s).state=='unavailable' and not a.starts)
+    vision.useCompatibleMode(s,3);a.run(20)
+    check(s.compatibleThermal and not s.vision.native and vision.applied(s,3))
+    for _,mode in ipairs({4,5,6,7,8,9,11,13,14})do
+        check(vision.apply(s,mode,f.log));a.run(20)
+        check(vision.applied(s,mode),'compatible palette failed: '..mode)
+    end
+    check(vision.apply(s,0,f.log) and vision.applied(s,0),'Off must restore the camera')
+end)
+
+test('compatible thermal waits for native generation cleanup before applying',function()
+    local a=fixture()
+    local s=a.session
+    a.view=true
+    check(vision.apply(s,3,f.log))
+    for _=1,10 do
+        a.run(1)
+        if a.starts then break end
+    end
+    check(a.starts==1)
+    a.model.state='unavailable';a.model.reason='binary profile proof refused'
+    vision.useCompatibleMode(s,3)
+    check(s.vision.native and a.stops==1 and not vision.applied(s,3))
+    a.run(1);check(s.vision.native)
+    a.run(20);check(a.model.removed and a.model.neutralized and vision.applied(s,3) and not s.vision.native)
+end)
+
+test('compatible thermal recovers an internally retired native compositor',function()
+    local a=fixture()
+    a.start(3)
+    a.model:stop()
+    a.run(4)
+    check(a.session.vision.cleanupDone)
+    vision.useCompatibleMode(a.session,3)
+    a.run(20)
+    check(vision.applied(a.session,3) and not a.session.vision.native)
+end)
+
+test('only private bootstrap retention debt permits compatible camera and target rendering',function()
+    local a=fixture()
+    local s=a.session
+    a.view=true
+    check(vision.apply(s,3,f.log))
+    for _=1,10 do
+        a.run(1)
+        if a.starts then break end
+    end
+    check(a.starts==1 and not a.activates)
+    a.model.state='debt';a.model.reason='quarantined retention'
+    a.run(1);vision.useCompatibleMode(s,3)
+    check(vision.pendingExit(s) and not s.compatibleThermal,'unqualified retention debt must keep the camera lease')
+    a.model.removed=true;a.model.neutralized=true;a.model.bootstrapRetentionOnly=true
+    a.run(1)
+    check(not vision.pendingExit(s) and not s.vision and s.compatibleThermal)
+    check(s.nativeVisionDebt.state=='debt' and a.model.state=='debt','private native ledger must remain quarantined')
+    check(vision.apply(s,4,f.log));a.run(20)
+    check(vision.applied(s,4) and vision.restore(s).restored and not s.vision)
+end)
+
 test('three actual resident probes queue one generation in the first owned pump without loading or stepping',function()
     local priorClock=vision.clock;vision.clock=function()return 0 end
     local a=fixture();local oldFind,oldLoad=StaticFindObject,LoadAsset
@@ -652,6 +717,15 @@ end)
 test('mode change pumps restoration before selecting another backend',function()
     local a=fixture();a.start(3);check(vision.apply(a.session,0,f.log));check(vision.pendingExit(a.session));check(a.model.state=='restore')
     a.run(6);check(a.session.vision==nil and a.model.state=='idle'and a.model.neutralized and a.model.removed)
+end)
+test('switching a native palette waits for the existing compositor readback',function()
+    local a=fixture();a.start(3)
+    function a.model:selectMode(mode)self.nextMode=mode;return true end
+    local generation=a.session.vision
+    check(vision.apply(a.session,4,f.log) and a.model.nextMode==4)
+    check(not vision.applied(a.session,4) and not a.stops and a.session.vision==generation)
+    a.model.mode=4
+    check(vision.applied(a.session,4) and a.starts==1)
 end)
 test('ordinary exit exposes pending cleanup and acknowledges both neutralization and row removal',function()
     local a=fixture();a.start(3);check(vision.stop(a.session,'exit'));check(vision.pendingExit(a.session))

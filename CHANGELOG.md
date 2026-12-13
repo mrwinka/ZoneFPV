@@ -1,3 +1,14 @@
+# ZoneFPV 0.3.0 RC4 · 2026-12-13
+
+## RC4 highlights
+
+- Smoother camera motion between physics steps. Removed a repeated search for unused radiation materials that caused periodic stutters.
+- Improved distant terrain around the Cordon and the Chornobyl plant. Detailed geometry depends on streaming capacity.
+- F6 and the PDA now have separate durability settings for radiation effects with Geiger audio and radiation damage to the drone. Both default to off. Damage requires drone durability.
+- Flight starts while thermal vision initializes. Switching palettes reuses the camera material. Rain effects recover after weather changes.
+
+Short pauses can still occur when entering or leaving FPV.
+
 # Changelog
 
 ## 0.3.0 RC3 — 2026-11-05 (prerelease)
@@ -248,6 +259,7 @@ The CNPP black effect remains unresolved; quest checkpoint fog is unchanged. Unl
 - Validate streamed/pooled target lifecycle, world, identity and fresh transforms before publishing. Reject camera-plane crossing boxes rather than bounding partial front corners.
 - Alternate complete generation/sequence packets, reject stale rollback and expire unchanged frames after 100 ms. Refresh visible brackets at 8 ms in the existing helper loop.
 - Rebuild helper53; retain native51, PDA52, armament PAK and current preferences. See DEBUG_V53_REPORT_RU.md for verification and manual flight checks.
+
 
 
 

@@ -18,6 +18,7 @@ replace('local o={};state.object=o','local o={};state.object=o;f.states=f.states
 replace("GetArrayDataAddress=callable('array.GetArrayDataAddress',function()return 0x4000 end)",
  "GetArrayDataAddress=callable('array.GetArrayDataAddress',function()return f.arrayData or 0x4000 end)")
 replace('    f.module=loadGuard()', '    assert(SENSORY_TEST_ATTACH)(f)\n    f.module=loadGuard()')
+replace("if path==CNPP then","if path==f.radPath then return f.rad end;if path==CNPP then")
 local rawFactory=assert(load(prefix..'\nreturn fixture','@'..factoryPath))()
 local total=0
 local function test(name,fn)
@@ -48,12 +49,12 @@ function SENSORY_TEST_ATTACH(f)
   local t=split(n.control);n.control=nil
   if t[1]~='ZFPVS1'or tonumber(t[2])==nil or tonumber(t[2])<=0 or tonumber(t[3])~=n.pid then return end
   if not full then if #t~=3 then return end;return{token=tonumber(t[2])}end
-  local count=tonumber(t[8]);if(count~=1 and count~=2)or #t~=8+2*count then return end
+  local count=tonumber(t[8]);if(count<1 or count>4)or #t~=8+2*count then return end
   if tonumber(t[4],16)~=id(f.world)or tonumber(t[5],16)~=id(f.weather)or tonumber(t[6],16)~=id(f.component)or tonumber(t[7],16)~=id(f.manager)then return end
   local targets={}
   for i=1,count do
    local mid,parent=tonumber(t[7+2*i],16),tonumber(t[8+2*i],16)
-   local accepted=mid==id(f.cnppMID)and parent==id(f.cnpp)or mid==id(f.faradayMID)and parent==id(f.faraday)
+   local accepted=mid==id(f.cnppMID)and parent==id(f.cnpp)or mid==id(f.faradayMID)and parent==id(f.faraday)or f.rad and mid==id(f.radMID)and parent==id(f.rad)
    if not accepted then return end;targets[mid]=i
   end
   return{token=tonumber(t[2]),targets=targets,count=count}
@@ -139,6 +140,36 @@ test('steady frames are bounded cached bindings with no global discovery arrays 
  assert(indices(f)==scans and f.calls['find:CameraManager']==1 and f.calls['find:WeatherController']==1)
  assert(#f.writes==0 and f.hookRegistrations==0)
  print('METRIC cached_frames=9 native_methods='..(methods(f)-before)..' array_indices=0 WB_writes=0')
+end)
+
+test('radiation overlay follows flight option independently of the CNPP and Faraday guards',function()
+ local f=fixture()
+ local leaf='MI_PPM_PostProcess_Radiation_Inst'
+ f.radPath='/Game/_Stalker_2/Materials/PostProcess/Radiation/'..leaf..'.'..leaf
+ f.rad=f.object('radAsset',{path=f.radPath},'MaterialInstanceConstant')
+ f.radMID=f.mid('radMID',f.rad)
+ f.rows[#f.rows+1]=f.row('radRow',f.radMID,.8)
+ f.s.experimentOptions={radiationEffects=false}
+ f.update(0)
+ assert(f.native.count==3 and f.native.consume(f.radMID,.8)==0)
+ local find=StaticFindObject
+ local calls=0
+ StaticFindObject=function(path)calls=calls+1;return find(path)end
+ for i=1,3600 do f.update(i/60)end
+ assert(calls==0,'absent HDR variant must not trigger periodic registry scans')
+ assert(f.native.active and f.native.count==3 and f.native.consume(f.radMID,.8)==0)
+ local hdr=leaf..'_HDR'
+ f.radPath='/Game/_Stalker_2/Materials/PostProcess/Radiation/'..hdr..'.'..hdr
+ f.rad=f.object('hdrAsset',{path=f.radPath},'MaterialInstanceConstant')
+ f.states[f.radMID].fields.Parent=f.rad
+ f.update(60.5)
+ assert(calls==1 and f.native.count==3 and f.native.consume(f.radMID,.8)==0)
+ StaticFindObject=find
+ f.s.experimentOptions.radiationEffects=true
+ f.module.restore(f.s)
+ f.update(61)
+ assert(f.native.count==2 and f.native.consume(f.radMID,.8)==.8 and f.native.consume(f.cnppMID,.8)==0)
+ f.restore()
 end)
 
 test('slot reorder data reallocation and replacement materials rearm within one discovery',function()

@@ -1,6 +1,6 @@
 local M=dofile('mod/Scripts/pda_model.lua')
 local s={cfg={flight_mode='acro',speed_preset=5,camera_tilt=60},options={alternate=true,noclip=false},
-    experiments={style=4,obstacles=true,characters=true,anomaliesScan=true,droneHP=true,reaction=true,anomalyInterference=true,anomalyDamage=true,detector=true},
+    experiments={style=4,obstacles=true,characters=true,anomaliesScan=true,droneHP=true,reaction=true,anomalyInterference=true,anomalyDamage=true,detector=true,radiationDamage=true,radiationEffects=true},
     radio={enabled=true,range=20000,attenuation=5},vision=15,anomalyStyle=5,impact=5,distance=6,collectRange=10,
     armament={mode=3,power=1.25,grenade=1,charges=0}}
 local pages=M.sections(s)
@@ -18,14 +18,14 @@ for i,p in ipairs(pages)do
     end
 end
 local expected={
-    ['Основное']={'Сборка','Режим полёта','Множитель скорости','Альтернативный режим FPV','Свободный полёт сквозь стены','Разрешить запуск с поднятым газом','Симуляция батареи','Ёмкость батареи','Количество ячеек'},
+    ['Основное']={'Сборка','Режим полёта','Множитель скорости','Альтернативный режим FPV','Пролёт сквозь стены','Разрешить запуск с поднятым газом','Симуляция батареи','Ёмкость батареи','Количество ячеек'},
     ['Пульт']={'Устройство контроллера','Профиль контроллера','Состояние подключения','Калибровка осей','Отменить калибровку','Ход калибровки','CH1','CH2','CH3','CH4','CH5','CH6','CH7','CH8'},
     ['Камера']={'Наклон камеры','Режим видения','Стиль аналоговой камеры','Фонарик дрона','Нижняя камера'},
     ['OSD']={'Показывать OSD','Шрифт OSD','Элемент OSD','Показывать элемент','Размер элемента','Цвет элемента','Показывать обычный прицел','Обычный прицел','Показывать нижний прицел','Прицел нижней камеры','Предпросмотр нижней камеры','Сбросить выбранный элемент','Сбросить расположение OSD'},
     ['Мир']={'Сильно замедлить мир в FPV','Погода','Время суток','Дальность прорисовки'},
     ['Связь']={'Симуляция RSSI','Максимальная дальность','Множитель затухания','Вид помех','Препятствия ослабляют сигнал','Помехи рядом с аномалиями','Помехи аномалий'},
     ['Сканер']={'Сканировать NPC и мутантов','Сканировать аномалии','Детектор артефактов','Расстояние для сбора артефакта'},
-    ['Прочность']={'Прочность дрона','Реакция NPC и мутантов','Урон от аномалий','Множитель урона от аномалий','Множитель урона от столкновений'},
+    ['Прочность']={'Прочность дрона','Реакция NPC и мутантов','Урон от аномалий','Урон от радиации','Эффекты радиации и треск счётчика','Множитель урона от аномалий','Множитель урона от столкновений'},
     ['Боевой режим']={'Тип дрона','Мощность взрыва','Минимальная скорость удара','Тип гранаты','Количество зарядов'},
     ['Кнопки']={'Кнопка меню','Кнопка входа / выхода из FPV','Кнопка возврата к старту','Кнопка сбора артефакта','Кнопка фонарика','Кнопка камеры вниз','Кнопка сброса гранаты','Кнопка выбранного видения'},
     ['Общие']={'Язык','Звук моторов и громкость','Профиль звука дрона','Лимит объектов игры','Восстановить лимит по умолчанию','Неуязвимость персонажа'},
@@ -36,7 +36,7 @@ for i,name in ipairs(pageNames)do
     assert(#pages[i].rows==#expected[name])
     for _,label in ipairs(expected[name])do assert(location[label]==i,label..' in wrong section');count=count+1 end
 end
-assert(count==80,'Complete inline controller/OSD, sound profiles, aircraft selector and all combined combat settings')
+assert(count==82,'Complete inline controller/OSD, sound profiles, aircraft selector and all combined combat settings')
 local osdPage=M.sections({})[4]
 assert(osdPage.inlineRows==13 and #osdPage.rows==13 and osdPage.rows[5].compactLabel=='Размер'
  and osdPage.rows[6].compactLabel=='Цвет','Compact OSD inspector omits XY sliders and retains all other operations')
@@ -53,12 +53,12 @@ local function distanceHelp(report,translate)
     assert(distanceRow.number==6 and distanceRow.set(6)=='FPVDistance 6','Live status must not replace the saved 10x selection')
     return distanceRow.help
 end
-local limitedDistance={selected=6,requested=0,effective=0,multiplier=1,grids=0,total=10,limited=true,pending=false}
-assert(distanceHelp(limitedDistance):find('Применено: 1 ×.',1,true)and distanceHelp(limitedDistance):find('защитой памяти',1,true))
+local limitedDistance={selected=6,requested=0,effective=0,multiplier=1,grids=0,total=10,limited=true,limitKind=1,pending=false}
+assert(distanceHelp(limitedDistance):find('Применено: 1 ×.',1,true)and distanceHelp(limitedDistance):find('свободных мест для объектов',1,true))
 local rampDistance={selected=6,requested=2,effective=2,multiplier=1.5,grids=10,total=10,limited=false,pending=true}
 assert(distanceHelp(rampDistance):find('Применено: 1.5 ×.',1,true)and distanceHelp(rampDistance):find('постепенно',1,true))
 local partialDistance={selected=6,requested=6,effective=1,multiplier=1.25,grids=9,total=10,limited=false,pending=true}
-assert(M.sections({distance=6,distanceStatus=limitedDistance})[5].rows[4].value=='10 × → 1 × (память)')
+assert(M.sections({distance=6,distanceStatus=limitedDistance})[5].rows[4].value=='10 × → 1 ×')
 assert(M.sections({distance=6,distanceStatus=partialDistance})[5].rows[4].value=='10 × → 10 × · 9/10')
 assert(distanceHelp(partialDistance):find('не полностью',1,true)and not distanceHelp(partialDistance):find('Применено:',1,true),'Partial writes must not claim one fully applied multiplier')
 local fullDistance={selected=6,requested=6,effective=6,multiplier=5,grids=10,total=10,limited=false,pending=false}
@@ -71,11 +71,13 @@ local failedPressureRestore={selected=6,requested=0,effective=0,multiplier=1,gri
 assert(distanceHelp(failedPressureRestore):find('не полностью',1,true)and not distanceHelp(failedPressureRestore):find('Применено:',1,true),
     'A failed protection rollback must not claim all grids returned to 1x')
 local separateDistance={selected=6,requested=0,effective=0,multiplier=1,grids=10,total=10,limited=true,pending=true,
+ distantTrees={state=1,available=true,multiplier=10},
  render={selected=6,state=1,available=true,multiplier=5,clamped=false}}
 local separateRow=M.sections({distance=6,distanceStatus=separateDistance})[5].rows[4]
-assert(separateRow.value=='10 × → 1 × (память)'and separateRow.help:find('Загруженные объекты: 5 ×.',1,true)
- and separateRow.help:find('Дальность мира: Применено: 1 ×.',1,true),'World1 must remain the primary actual distance despite secondary renderer5')
-assert(separateRow.help:find('Дальность мира:',1,true)<separateRow.help:find('Загруженные объекты:',1,true))
+assert(separateRow.value=='10 × → 1 ×'and separateRow.help:find('Загруженные объекты: 5 ×.',1,true)
+ and separateRow.help:find('Дальние деревья: 10 ×.',1,true)
+ and separateRow.help:find('Детальная геометрия: Применено: 1 ×.',1,true),'World1 must remain the primary actual distance despite secondary renderer5')
+assert(separateRow.help:find('Детальная геометрия:',1,true)<separateRow.help:find('Загруженные объекты:',1,true))
 assert(row('Симуляция батареи').value=='Вкл.' and row('Симуляция батареи').command()=='FPVBattery 0 1500 6')
 assert(row('Ёмкость батареи').set(1525)=='FPVBattery 1 1550 6' and row('Количество ячеек').set(8)=='FPVBattery 1 1500 8')
 local storedPack={enabled=false,capacity=2750,cells=4}
@@ -118,7 +120,7 @@ for i=0,6 do
 end
 assert(row('Дальность прорисовки').set(2.6)=='FPVDistance 3')
 assert(row('Альтернативный режим FPV').command(1)=='FPVOption alternate 0')
-assert(row('Свободный полёт сквозь стены').command(1)=='FPVOption noclip 1')
+assert(row('Пролёт сквозь стены').command(1)=='FPVOption noclip 1')
 assert(row('Неуязвимость персонажа').command(1)=='FPVOption god 1')
 assert(row('Режим видения').command(1)=='FPVVision 4')
 assert(row('Режим видения').value=='White Hot')
@@ -187,16 +189,16 @@ for mode=0,3 do
  assert(data.mode==mode and data.power==2.25,'Rendering never mutates saved combat fields')
 end
 local defaultCount=0;for _,p in ipairs(M.sections({}))do defaultCount=defaultCount+#p.rows end
-assert(defaultCount==155)
-assert(row('Вид помех').command(1)=='FPVExperiments 0 1 1 1 1 1 1 1 1')
-local featureTokens={obstacles=2,characters=3,anomaliesScan=4,droneHP=5,reaction=6,anomalyInterference=7,anomalyDamage=8,detector=9}
+assert(defaultCount==157)
+assert(row('Вид помех').command(1)=='FPVExperiments 0 1 1 1 1 1 1 1 1 1 1')
+local featureTokens={obstacles=2,characters=3,anomaliesScan=4,droneHP=5,reaction=6,anomalyInterference=7,anomalyDamage=8,detector=9,radiationDamage=10,radiationEffects=11}
 local featureLabels={obstacles='Препятствия ослабляют сигнал',characters='Сканировать NPC и мутантов',anomaliesScan='Сканировать аномалии',
-    droneHP='Прочность дрона',reaction='Реакция NPC и мутантов',anomalyInterference='Помехи рядом с аномалиями',anomalyDamage='Урон от аномалий',detector='Детектор артефактов'}
+    droneHP='Прочность дрона',reaction='Реакция NPC и мутантов',anomalyInterference='Помехи рядом с аномалиями',anomalyDamage='Урон от аномалий',detector='Детектор артефактов',radiationDamage='Урон от радиации',radiationEffects='Эффекты радиации и треск счётчика'}
 for name,index in pairs(featureTokens)do
     local parts={}
     for token in row(featureLabels[name]).command(1):gmatch('%S+')do parts[#parts+1]=token end
-    assert(#parts==10 and parts[1]=='FPVExperiments' and parts[2]=='4')
-    for i=2,9 do assert(parts[i+1]==(i==index and '0' or '1'),name..' sibling flag changed')end
+    assert(#parts==12 and parts[1]=='FPVExperiments' and parts[2]=='4')
+    for i=2,11 do assert(parts[i+1]==(i==index and '0' or '1'),name..' sibling flag changed')end
     assert(s.experiments[name]==true,'Painting/commands must not mutate accepted settings')
 end
 assert(s.options.alternate==true and s.cfg.speed_preset==5)
@@ -306,7 +308,7 @@ for i,g in ipairs(groups)do
     assert(g.label==groupLabels[i]and #g.sections==#groupSections[i])
     for j,section in ipairs(g.sections)do assert(section.label==groupSections[i][j]);groupedCount=groupedCount+#section.rows end
 end
-assert(groupedCount==159 and #groups[5].sections[3].rows==8 and #groups[5].sections[2].rows==14,
+assert(groupedCount==161 and #groups[5].sections[3].rows==8 and #groups[5].sections[2].rows==14,
  'Controller belongs inside Settings, alongside General and all eight button assignments')
 for lang=0,4 do
     local f=assert(io.open(languageFile,'w'));f:write(tostring(lang));f:close();text.update(20+lang*2)

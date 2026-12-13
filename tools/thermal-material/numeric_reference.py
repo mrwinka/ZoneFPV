@@ -165,4 +165,8 @@ def composite(scene=(.2, .4, .6), normal=(0, 0, 1),
                                            or visible_hair_shell(scene_depth, custom_depth, tag, model)):
         return world, 'world'
     heat = apparent_heat(tag,normal,view,volume,base_color,roughness,metallic,ao,model)
+    if mode == 8:
+        heat = .74 + (.98 - .74) * heat
+    elif mode == 11:
+        heat = .76 + (.98 - .76) * heat
     return tuple(max(0,min(1,c)) for c in palette(heat,mode)), 'target'

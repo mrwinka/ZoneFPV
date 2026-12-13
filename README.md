@@ -2,9 +2,18 @@
 
 Fly an FPV drone with a USB transmitter or gamepad. Explore the Zone, scan nearby targets, collect artifacts and choose equipment for reconnaissance or combat.
 
-**Current version: 0.3.0 RC3 — prerelease / release candidate.** Download the attached **`ZoneFPV-0.3.0-RC3.zip`** from [the RC3 release](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc3). The automatic Source code archives are intended for development. Earlier releases remain in the release history.
+**Current version: 0.3.0 RC4 — prerelease / release candidate.** Download the attached **`ZoneFPV-0.3.0-RC4-smooth-flight.zip`** from [the RC4 release](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4). The automatic Source code archives are intended for development. Earlier releases remain in the release history.
 
-[Русский](README_RU.md) · [Downloads](https://github.com/mrwinka/ZoneFPV/releases) · [RC3 changes](#rc3-changes-from-rc2) · [Installation](#requirements-and-installation) · [Limits and support](#limits-and-support)
+[Русский](README_RU.md) · [Downloads](https://github.com/mrwinka/ZoneFPV/releases) · [RC4 changes](#rc4-highlights) · [Installation](#requirements-and-installation) · [Limits and support](#limits-and-support)
+
+## RC4 highlights
+
+- Smoother camera motion between physics steps. Removed a repeated search for unused radiation materials that caused periodic stutters.
+- Improved distant terrain around the Cordon and the Chornobyl plant. Detailed geometry depends on streaming capacity.
+- F6 and the PDA now have separate durability settings for radiation effects with Geiger audio and radiation damage to the drone. Both default to off. Damage requires drone durability.
+- Flight starts while thermal vision initializes. Switching palettes reuses the camera material. Rain effects recover after weather changes.
+
+Short pauses can still occur when entering or leaving FPV.
 
 ## Features
 
@@ -41,8 +50,8 @@ Combat modes, artifact collection, the scanner, battery simulation, button/CH as
 
 Requires **Windows 10/11 x64**, the **Win64 PC build** of S.T.A.L.K.E.R. 2, and a separately installed **game-compatible UE4SS runtime**. This installer does **not support WinGDK / Microsoft Store layouts**.
 
-1. Install UE4SS compatible with your exact game update. RC3 requires **EngineTick API support and an enabled EngineTick hook**.
-2. Close the game. Extract the complete **ZoneFPV-0.3.0-RC3.zip** and run **Setup.cmd**. Select the game folder if prompted.
+1. Install UE4SS compatible with your exact game update. RC4 requires **EngineTick API support and an enabled EngineTick hook**.
+2. Close the game. Extract the complete **ZoneFPV-0.3.0-RC4-smooth-flight.zip** and run **Setup.cmd**. Select the game folder if prompted.
 3. Update the matching **Lua, EXE, DLL and PAK/UCAS/UTOC files together**, then restart the game.
 4. Connect your transmitter in **USB Joystick** mode or connect a gamepad. Load a save, open **PDA → ZoneFPV** or **F6 → Settings → Controller**, select the device, check stick directions and calibrate.
 5. Defaults: **F6 — settings; F8 — enter/leave FPV; F9 — return to launch**. Lower throttle in Acro/Angle or centre it in 3D before entering FPV. Close the menu/PDA to fly.
@@ -53,7 +62,7 @@ The installer checks the release manifest, preserves settings, calibration and l
 
 ## Limits and support
 
-**RC3 remains a release candidate.**
+**RC4 remains a release candidate.**
 
 - **White distant terrain/areas remain a known issue; a complete fix has not been confirmed.**
 - Under memory pressure, adaptive loading can reduce the **actually applied distance** while retaining your requested setting. Increased range costs memory and streaming work; loading controls cannot guarantee that missing geometry, vegetation or collision will appear.
@@ -74,7 +83,7 @@ This source snapshot includes the Lua runtime, C++ sources for the input helper,
 
 **Source provenance and scope:** see [`SOURCE_SNAPSHOT.txt`](SOURCE_SNAPSHOT.txt). The snapshot is based on the saved RC3 source revision. All 98 runtime Lua modules and the 146 non-EXE/DLL entries in the release manifest match the distributed RC3 installer. The public source package excludes `ZoneFPVInput.exe`, `ZoneFPVNative.dll` and `ZoneFPVSensory.dll`. A byte-identical rebuild of all distributed binaries from this source snapshot has not been independently established.
 
-The original `v0.3.0-rc3` release tag was created before this source publication and points to the earlier repository tree. Use this updated source tree for RC3 development; the attached **ZoneFPV-0.3.0-RC3.zip** remains the installer for players.
+The original `v0.3.0-rc3` release tag was created before this source publication and points to the earlier repository tree. Use this updated source tree for RC3 development; the attached **ZoneFPV-0.3.0-RC4-smooth-flight.zip** remains the installer for players.
 
 ### Native components
 

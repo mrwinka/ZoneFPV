@@ -56,6 +56,27 @@ assert(p.psy==17 and p.bleed==3)
 assert(p.sleep==60 and p.poppy==420,'nonzero preflight sleep values restore exactly')
 assert(p.rad==12 and p.env==2 and p.steps and a.VolumeMultiplier==.7 and b.VolumeMultiplier==.4 and c.percent==.2 and c.tick)
 guard.restore(s)
+s.experimentOptions={droneHP=true,radiationDamage=true,radiationEffects=false}
+guard.update(s)
+assert(p.rad==0 and p.env==2 and not c.tick and b.VolumeMultiplier==0)
+assert(guard.radiationDamage(s,s.experimentOptions,.05)==.1)
+s.experimentOptions.radiationEffects=true
+guard.update(s)
+assert(p.rad==12 and c.tick and b.VolumeMultiplier==.4)
+s.experimentOptions.radiationDamage=false
+s.playerGuard.pendingDose=7
+assert(guard.radiationDamage(s,s.experimentOptions,.05)==0)
+s.experimentOptions.radiationDamage=true
+assert(guard.radiationDamage(s,s.experimentOptions,.05)==.1)
+s.playerGuard.pendingDose=7
+assert(guard.radiationDamage(s,s.experimentOptions,.05)==7)
+s.experimentOptions.radiationEffects=false
+guard.update(s)
+assert(not c.tick and b.VolumeMultiplier==0)
+guard.restore(s)
+assert(c.tick and p.rad==12 and p.env==2 and b.VolumeMultiplier==.4)
+s.experimentOptions=nil
+print('PASS independent radiation toggles, no stale hits, exact exit restoration')
 -- A failing optional sound setter must not strand exposure/footstep restoration.
 p.rad=0;p.env=0;p.steps=false
 guard.update(s)
@@ -297,3 +318,43 @@ local foreign=setmetatable({pawnID='different pawn',worldID=fixture.current.worl
 assert(not guard.restoreFresh(lease,foreign)and fixture.reads()==0 and fixture.values.radiation==0)
 guard.nativeGeiger=nil
 print('PASS foreign-body guard recovery drops scalar lease without native calls')
+
+do
+ local savedFind,savedHook,savedDamage=StaticFindObject,RegisterHook,guard.nativeDamage
+ local receive,armed,polls,disarmed
+ StaticFindObject=function(path)
+  local enum=path:match('^/Script/Stalker2%.(EDamage%w+)$')
+  if not enum then return end
+  local label={ToString=function()return enum..'::Radiation'end}
+  return {IsValid=function()return true end,ForEachName=function(_,fn)fn(label,enum=='EDamageSource'and 17 or 4)end}
+ end
+ RegisterHook=function(path,callback)
+  assert(path=='/Script/Stalker2.Obj:ReceiveDamage')
+  receive=callback;return 31,32
+ end
+ guard.nativeDamage={new=function(_,_,source)
+  assert(source==17)
+  return {
+   arm=function(_,pawn)assert(pawn==p);armed=true;return true end,
+   update=function()polls=(polls or 0)+1;return {incoming=0}end,
+   disarm=function()disarmed=true end
+  }
+ end}
+ guard.update(s);guard.suppress(s);guard.restore(s)
+ assert(armed and polls>=2 and disarmed and not receive)
+ guard.nativeDamage=nil
+ guard.update(s)
+ local function hit(pawn,kind)
+  local function arg(v)return {value=v,get=function(self)return self.value end,set=function(self,n)self.value=n end}end
+  local damage,armor,bleed,chance=arg(100),arg(12),arg(3),arg(.2)
+  receive({get=function()return pawn end},damage,arg(kind),armor,arg(0),bleed,chance)
+  return damage.value,armor.value,bleed.value,chance.value
+ end
+ local damage,armor,bleed,chance=hit(p,4)
+ assert(damage==0 and armor==0 and bleed==0 and chance==0)
+ assert(hit(p,0)==100 and hit(foreign,4)==100)
+ p.hookWorld=foreignWorld;assert(hit(p,4)==100);p.hookWorld=nil
+ guard.restore(s);assert(hit(p,4)==100)
+ StaticFindObject,RegisterHook,guard.nativeDamage=savedFind,savedHook,savedDamage
+ print('PASS native radiation lease lifecycle and reflected fallback only protect the current FPV pawn from radiation damage')
+end

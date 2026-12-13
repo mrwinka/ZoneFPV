@@ -2,7 +2,7 @@
 package.path='mod/Scripts/?.lua;'..package.path
 local f=require('flight');local a=require('aircraft_physics');local d=require('drone_collision');local profiles=require('aircraft_profiles');local base=require('config');local battery=require('battery')
 local function read(p)local h=assert(io.open(p,'rb'));local s=h:read('*a');h:close();return s end
-local actual=assert(read('mod/Scripts/main.lua'):match('(local function collide%(s,old%).-)%s*local function actionsAllowed'))
+local actual=assert(read('mod/Scripts/main.lua'):match('(local function collisionEnabled%(s%).-)%s*local function actionsAllowed'))
 local function dot(a,b)return a.x*b.x+a.y*b.y+a.z*b.z end
 local function vec(p)return{X=p.x*100,Y=p.y*100,Z=p.z*100}end
 local zero={roll=0,pitch=0,yaw=0,throttle=0};local failures=0;local cases=0

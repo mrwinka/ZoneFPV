@@ -2,6 +2,7 @@
 local M=dofile('mod/Scripts/fpv_particles.lua')
 local logs,clones,finds,reads,writes={}, {},0,0,0
 local emptyClonePositions=false
+local hasColorSetter=true
 local rawOpen=io.open
 io.open=function()return {write=function()end,close=function()end}end
 FindAllOf=function()error('world scans forbidden')end
@@ -30,7 +31,7 @@ local function array(values)
             reads=reads+1;return values[k]
         end,__newindex=function()error('native array write forbidden')end})
 end
-local types={Float=1,Int=2,Bool=3,Vec3=4,Position=5}
+local types={Float=1,Int=2,Bool=3,Vec3=4,Position=5,LinearColor=6}
 local deprecatedTypes=false
 local typeObjects={}
 for tag in pairs(types)do typeObjects[tag]=object()end
@@ -57,6 +58,7 @@ local function niagara(owner,asset,active)
     function c:put(tag,key,value)
         local text=key:ToString();local raw
         if tag=='Vec3' or tag=='Position' then raw=string.pack('<fff',value.X,value.Y,value.Z)
+        elseif tag=='LinearColor' then raw=string.pack('<ffff',value.R,value.G,value.B,value.A)
         elseif tag=='Float' then raw=string.pack('<f',value)
         elseif tag=='Bool' then raw=string.pack('<i4',value and -1 or 0)
         else raw=string.pack('<i4',value) end
@@ -69,6 +71,7 @@ local function niagara(owner,asset,active)
             writes=writes+1;self.sets=self.sets+1;self:put(tag,key,value)
         end
     end
+    if not hasColorSetter then c.SetVariableLinearColor=nil end
     function c:GetClass()error('live class/name introspection forbidden')end
     function c:GetOwner()return self.owner end;function c:GetAsset()return self.asset end
     function c:K2_GetComponentLocation()return self.position or {X=10000,Y=20000,Z=2200}end
@@ -147,6 +150,33 @@ M.restore(s);assert(clone.invalid and not s.fpvParticles and s.pawn.bHidden)
 M.restore(s)
 print('PASS camera owner, copied scalar/vector/bool, world Position, activation, bounds, rate limit and cleanup')
 
+-- A verified native color is copied as RGBA, including its non-opaque alpha.
+do
+    local colored,provider=setup()
+    provider:put('LinearColor',FName('User.Color'),{R=.5,G=.25,B=2,A=.375})
+    M.update(colored,.7,'mock/',log)
+    local weather=clones[#clones]
+    assert(weather.active and not weather.invalid)
+    local color=weather.values['User.Color'].value
+    assert(color.R==.5 and color.G==.25 and color.B==2 and color.A==.375)
+    provider:put('LinearColor',FName('User.Color'),{R=1,G=.25,B=2,A=.125})
+    M.update(colored,.95,'mock/',log)
+    assert(weather.values['User.Color'].value.R==1 and weather.values['User.Color'].value.A==.125)
+    assert(provider.sets==0 and weather.active)
+    M.restore(colored)
+end
+print('PASS verified weather RGBA is refreshed without writing to the native source')
+do
+    hasColorSetter=false
+    local regular=setup()
+    M.update(regular,.95,'mock/',log)
+    local weather=clones[#clones]
+    assert(weather.active and not weather.invalid)
+    M.restore(regular)
+    hasColorSetter=true
+end
+print('PASS regular rain still activates when Niagara has no optional color setter')
+
 -- Source component disappears or is pooled: never keep its old weather alive.
 s,source=setup();M.update(s,1,'mock/',log);clone=clones[#clones]
 source.owner=object();M.update(s,1.11,'mock/',log)
@@ -156,6 +186,22 @@ s,source=setup();M.update(s,2,'mock/',log);clone=clones[#clones]
 s.playerVisibility.components={};s.playerVisibility.nextScan=3
 M.update(s,2.11,'mock/',log);assert(clone.invalid);M.restore(s)
 print('PASS source pooled/replaced/detached cleanup')
+
+-- Weather transitions may temporarily remove the position from a pooled provider.
+s,source=setup();M.update(s,22,'mock/',log);clone=clones[#clones]
+local cloneCount=#clones
+source.values['User.AttractorPosition']=nil;table.remove(source.order,1)
+source:put('Float',FName('User.RainIntensity'),0)
+M.update(s,22.25,'mock/',log)
+assert(clone.invalid and not s.fpvParticles.failed[asset.path])
+s.playerVisibility.nextScan=2;M.update(s,23,'mock/',log)
+assert(#clones==cloneCount,'pending weather input must not spawn a new mirror')
+source:put('Position',FName('User.AttractorPosition'),{X=0,Y=0,Z=0})
+source:put('Float',FName('User.RainIntensity'),.75)
+s.playerVisibility.nextScan=3;M.update(s,24,'mock/',log)
+assert(#clones==cloneCount+1 and clones[#clones].active and not clones[#clones].invalid)
+M.restore(s)
+print('PASS rain recovers when its pooled provider republishes the required position')
 
 -- Unsupported layout fails locally, without stranding a component or FPV.
 s,source=setup()

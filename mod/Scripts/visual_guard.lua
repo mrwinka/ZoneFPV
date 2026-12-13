@@ -18,6 +18,11 @@ local targets={
  {label='CNPP memory',path='/Game/_Stalker_2/Materials/PostProcess/Archanomaly/MI_Archianomaly_Proto_Inst.MI_Archianomaly_Proto_Inst'},
  {label='Faraday interference',path='/Game/_Stalker_2/Materials/PostProcess/Faraday/PPI_Faraday.PPI_Faraday'},
 }
+for _,suffix in ipairs({'','_HDR'})do
+ local leaf='MI_PPM_PostProcess_Radiation_Inst'..suffix
+ targets[#targets+1]={label='Radiation',path='/Game/_Stalker_2/Materials/PostProcess/Radiation/'..leaf..'.'..leaf}
+end
+for _,target in ipairs(targets)do target.leaf=target.path:match('([^.]+)$')end
 local eventPath='/Game/_STALKER2/Audio/WwiseAudio/Events/DLC-1/AudioScatterer/AS_IronForest/SFX_AS_IronForest_FaradayDetails_2D.SFX_AS_IronForest_FaradayDetails_2D'
 local audioObserverAttempted,audioObserverReady,liveSensory=false,false,nil
 local function call(o,k,...)
@@ -174,7 +179,7 @@ local function readStatus()
  if #t~=15 or t[1]~='ZFPVS1'then return nil,'native status format'end
  for i=2,15 do t[i]=tonumber(t[i]);if not finite(t[i])then return nil,'native status number'end end
  for i=2,13 do if not uint(t[i])then return nil,'native status integer'end end
- if t[2]>1 or t[3]>1 or t[4]==0 or t[11]>255 or t[12]>2 or t[13]>3 or t[7]>t[6]then return nil,'native status range'end
+ if t[2]>1 or t[3]>1 or t[4]==0 or t[11]>255 or t[12]>4 or t[13]>15 or t[7]>t[6]then return nil,'native status range'end
  return {ready=t[2]==1,active=t[3]==1,pid=t[4],token=t[5],matched=t[6],suppressed=t[7],
   invalid=t[8],expired=t[9],threadRejected=t[10],code=t[11],count=t[12],mask=t[13]}
 end
@@ -264,15 +269,6 @@ end
 local function discover(g,now)
  if now<(g.nextLookup or 0)then return end
  g.nextLookup=now+.5
- if type(StaticFindObject)=='function'then
-  for i,t in ipairs(targets)do
-   if not matches(g.assetIDs[i],g.assets[i])then
-    local ok,a=pcall(M.resident,t.path,now,function()return live(g)end)
-    if not live(g)then return end
-    if ok then g.assets[i]=a;g.assetIDs[i]=stamp(a)end
-   end
-  end
- end
  if not managerCurrent(g)then
   if g.binding then g.native:disarm()end
   g.manager=nil;g.managerID=nil;g.binding=nil
@@ -303,28 +299,35 @@ local function discover(g,now)
  end
  if not managerCurrent(g)or not providerCurrent(g,g.provider)then return end
  local p=g.provider;local list,count,data=array(p);if not list then return end
- local scan=not g.entries or #g.entries<2 or g.arrayData~=data or g.arrayCount~=count
- if not scan then
-  for _,e in ipairs(g.entries)do
-   local row=e.slot<=count and unwrap(list[e.slot]);if not row or not matches(e.id,unwrap(field(row,'Object')))then scan=true;break end
-  end
- end
- if scan then
-  local found={}
-  for i=1,count do
-   local o=unwrap(field(unwrap(list[i]),'Object'))
-   if valid(o)and same(call(o,'GetOuter'),g.manager)then
-    local parent=field(o,'Parent')
-    for index,a in pairs(g.assets)do
-     if matches(g.assetIDs[index],parent)and same(a,parent)and not found[index]then
+ -- Inspect only the bounded local stack. Missing SDR/HDR siblings must
+ -- never schedule global registry searches. Recheck even unchanged slots
+ -- because the engine can swap a MID parent without reallocating the array.
+ local limit=g.session.experimentOptions and g.session.experimentOptions.radiationEffects and 2 or #targets
+ local found,checked={},{}
+ for i=1,count do
+  local o=unwrap(field(unwrap(list[i]),'Object'))
+  if valid(o)and same(call(o,'GetOuter'),g.manager)then
+   local parent=field(o,'Parent')
+   local full=call(parent,'GetFullName')
+   local leaf=type(full)=='string'and full:match('([^.:/ ]+)$')
+   for index=1,limit do
+    local t=targets[index]
+    if not found[index] and (same(g.assets[index],parent) or leaf==t.leaf or not leaf)then
+     if not checked[index] and not matches(g.assetIDs[index],g.assets[index])then
+      checked[index]=true
+      local ok,a=pcall(M.resident,t.path,now,function()return live(g)end)
+      if not live(g)then return end
+      if ok then g.assets[index]=a;g.assetIDs[index]=stamp(a)end
+     end
+     if matches(g.assetIDs[index],parent)and same(g.assets[index],parent)then
       local id=stamp(o);if id then found[index]={object=o,id=id,parentID=g.assetIDs[index],slot=i,index=index}end
      end
     end
    end
   end
-  local entries={};for i=1,2 do if found[i]then entries[#entries+1]=found[i]end end
-  g.entries=entries;g.arrayData=data;g.arrayCount=count
  end
+ local entries={};for i=1,limit do if found[i]then entries[#entries+1]=found[i]end end
+ g.entries=entries;g.arrayData=data;g.arrayCount=count
  local parts={g.managerID.address,p.componentID.address,tostring(data or 'unavailable'),count}
  for _,e in ipairs(g.entries or {})do parts[#parts+1]=e.id.address;parts[#parts+1]=e.parentID.address;parts[#parts+1]=e.slot end
  local binding=table.concat(parts,':')
@@ -471,7 +474,7 @@ end
 local thermalOrderName='r.CustomDepth.Order'
 local pendingThermalOrder -- scalar only; no departed world/controller reference
 local function newGuard(s)
-    return {world=s.world,pc=s.pc,modifiers={},materials={},materialCount=0,
+    return {effects=s.experimentOptions and s.experimentOptions.radiationEffects==true or false,world=s.world,pc=s.pc,modifiers={},materials={},materialCount=0,
         cvars={},unsupported={},nextVariables=0}
 end
 local function thermalOrderContext(s,g,system)
@@ -641,7 +644,7 @@ local function holdCollection(g,s,now,concussionOnly)
             g.feedbackCollection=lease
             -- Snapshot all values before writing any, so a failed getter never
             -- leaves a partially captured collection lease.
-            for _,key in ipairs(concussionOnly and concussionCollectionKeys or collectionKeys)do
+            for _,key in ipairs((concussionOnly or g.effects) and concussionCollectionKeys or collectionKeys)do
                 local name=FName(key)
                 local value=library:GetScalarParameterValue(lease.context,asset,name)
                 assert(finite(value),'collection restoration value unavailable: '..key)
@@ -1208,6 +1211,7 @@ local function setupHooks(g)
                     '/Game/_Stalker_2/Materials/PostProcess/Radiation/MI_PPM_PostProcess_Radiation_Inst.MI_PPM_PostProcess_Radiation_Inst',
                     '/Game/_Stalker_2/Materials/PostProcess/Radiation/MI_PPM_PostProcess_Radiation_Inst_HDR.MI_PPM_PostProcess_Radiation_Inst_HDR'}},
             })do
+                if g.effects and spec.paths and spec.paths[1]:find("/Radiation/",1,true)then goto skipRadiation end
                 local name=FName(spec.name)
                 local parentNames={}
                 for _,parent in ipairs(spec.parents)do
@@ -1219,6 +1223,7 @@ local function setupHooks(g)
                 if spec.name=='Noise intensity'then g.radiationIndex=name:GetComparisonIndex()end
                 if spec.name=='ConcussionIntensity'then g.concussionIndex=name:GetComparisonIndex()end
                 if spec.name=='SuppressionIntensity'then g.suppressionIndex=name:GetComparisonIndex()end
+                ::skipRadiation::
             end
         end)
         if g.materialTargets then
@@ -1295,6 +1300,7 @@ function M.update(s,now,system,_playerMode,clearWeather)
         if not costs then return end
         local t=os.clock();costs[#costs+1]=label..'='..string.format('%.3f',(t-checkpoint)*1000);checkpoint=t
     end
+    if s.visualGuard and s.visualGuard.effects~=(s.experimentOptions and s.experimentOptions.radiationEffects==true or false)then M.restore(s)end
     if sensoryGuard then sensoryGuard.update(s,now)end
     mark('sensory')
     -- A new flight owns its own collection lease; the expired character handoff

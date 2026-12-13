@@ -1,6 +1,6 @@
 -- Optional prototype features. A fixed numeric protocol keeps the native menu
 -- from dispatching arbitrary console commands or executable configuration.
-local M={names={'style','obstacles','characters','anomaliesScan','droneHP','reaction','anomalyInterference','anomalyDamage','detector'}}
+local M={names={'style','obstacles','characters','anomaliesScan','droneHP','reaction','anomalyInterference','anomalyDamage','detector','radiationDamage','radiationEffects'}}
 function M.defaults()
     local v={style=0}
     for i=2,#M.names do v[M.names[i]]=false end
@@ -13,6 +13,7 @@ function M.parse(text)
         if not token:match('^%d$') then return end
         values[#values+1]=tonumber(token)
     end
+    if #values==9 then values[10],values[11]=0,0 end
     if #values~=#M.names or values[1]>4 then return end
     local settings={style=values[1]}
     for i=2,#values do

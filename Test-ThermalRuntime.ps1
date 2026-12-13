@@ -16,7 +16,7 @@ cl /nologo /utf-8 /W4 /WX /EHsc /std:c++17 /O2 /MT "$PSScriptRoot\src\native_the
 if not "%errorlevel%"=="0" exit /b 1
 NativeThermalRpcTest.exe
 if not "%errorlevel%"=="0" exit /b 1
-cl /nologo /utf-8 /W4 /WX /EHsc /std:c++17 /O2 /MT "$PSScriptRoot\tools\thermal-material\prototype\native\native_material_pool_port_test.cpp" /Fe:NativeThermalPoolTest.exe
+cl /nologo /utf-8 /W4 /WX /EHsc /std:c++17 /O2 /MT "$PSScriptRoot\tools\thermal-material\prototype\native\native_material_pool_port_test.cpp" "$PSScriptRoot\src\native_thermal_host.cpp" /Fe:NativeThermalPoolTest.exe
 if not "%errorlevel%"=="0" exit /b 1
 NativeThermalPoolTest.exe
 if not "%errorlevel%"=="0" exit /b 1

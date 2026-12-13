@@ -144,10 +144,25 @@ ResourceAccessors resourceCapacityAccessors() {
     const auto image=reinterpret_cast<const unsigned char*>(runtime);
     const auto available=GetProcAddress(runtime,"?GetObjAvailableList427@FUObjectArray@Unreal@RC@@AEBAAEBV?$TArray@HV?$TSizedDefaultAllocator@$0CA@@Unreal@RC@@@23@XZ");
     const auto gameThread=GetProcAddress(runtime,"?IsInGameThreadRaw@Unreal@RC@@YA_NXZ");
-    if(reinterpret_cast<const unsigned char*>(available)!=image+0x3b0af0||
-        reinterpret_cast<const unsigned char*>(gameThread)!=image+0x39f860||
-        !bytesMatch(image,0x3b0af0,resource_available_array,sizeof(resource_available_array))||
-        !bytesMatch(image,0x39f860,resource_game_thread,sizeof(resource_game_thread)))return out;
+    constexpr unsigned char currentAvailable[]={
+        0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9,0x8b,0x15,0x45,0xa8,0xf1,0x00,0x65,
+        0x48,0x8b,0x04,0x25,0x58,0x00,0x00,0x00,0xb9,0x70,0x01,0x00,0x00,0x48,0x8b,0x04,
+        0xd0,0x8b,0x04,0x01,0x39,0x05,0x12,0x00,0xf1,0x00,0x7f,0x10,0x48,0x63,0x05,0x05,
+        0x00,0xf1,0x00,0x48,0x03,0xc3,0x48,0x83,0xc4,0x20,0x5b,0xc3};
+    constexpr unsigned char currentGameThread[]={
+        0x40,0x53,0x48,0x83,0xec,0x20,0x80,0x3d,0x8f,0x1a,0xf2,0x00,0x00,0x74,0x17,0x8b,
+        0x1d,0x83,0x1a,0xf2,0x00,0xe8,0x2b,0xe5,0x86,0x00,0x3b,0xc3,0x75,0x08,0xb0,0x01,
+        0x48,0x83,0xc4,0x20,0x5b,0xc3,0x32,0xc0,0x48,0x83,0xc4,0x20,0x5b,0xc3};
+    const auto matches=[&](ResourceCodeSpan getter,ResourceCodeSpan thread){
+        return reinterpret_cast<const unsigned char*>(available)==image+getter.rva
+            && reinterpret_cast<const unsigned char*>(gameThread)==image+thread.rva
+            && bytesMatch(image,getter.rva,getter.bytes,getter.size)
+            && bytesMatch(image,thread.rva,thread.bytes,thread.size);
+    };
+    if(!matches({0x3b0af0,resource_available_array,sizeof(resource_available_array)},
+                {0x39f860,resource_game_thread,sizeof(resource_game_thread)})
+       && !matches({0x43b8f0,currentAvailable,sizeof(currentAvailable)},
+                   {0x429350,currentGameThread,sizeof(currentGameThread)}))return out;
     out.available=reinterpret_cast<ResourceAvailableGetter>(available);out.gameThread=reinterpret_cast<ResourceGameThreadGetter>(gameThread);return out;
 }
 const void* resourceAvailableAddress(ResourceAvailableGetter getter,const void* array) {

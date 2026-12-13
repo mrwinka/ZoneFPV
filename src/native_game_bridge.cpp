@@ -42,12 +42,13 @@ struct State {
     ObjectIdentity identity;
     std::uint64_t token=0,incoming=0,hits=0,buttstockHits=0;
     double total=0;
-    unsigned source=0;
+    unsigned source=0,radiationSource=0;
     unsigned attackerCount=0;
     std::array<std::uint32_t,128> attackerGuids{};
     ULONGLONG refreshed=0;
-} state;
+} state,radiationState;
 std::atomic<std::uintptr_t> receiveCore{0};
+std::atomic<std::uintptr_t> radiationCore{0};
 std::wstring root;
 constexpr std::uintptr_t scalarRva=0x26dc18e;
 using ScalarSetter=void(__fastcall*)(void*,const void*,float,std::uint32_t,void*);
@@ -187,20 +188,36 @@ void rememberIncomingAttacker(State& target,std::uint32_t guid) {
 }
 
 void __fastcall receiveHook(void* core,const void* payload,std::uint32_t flags) {
-    if (receiveCore.load(std::memory_order_acquire)!=reinterpret_cast<std::uintptr_t>(core)) {
+    const auto receiver=reinterpret_cast<std::uintptr_t>(core);
+    if (receiveCore.load(std::memory_order_acquire)!=receiver &&
+        radiationCore.load(std::memory_order_acquire)!=receiver) {
         originalReceive(core,payload,flags);return;
     }
     bool cancel=false;
     AcquireSRWLockExclusive(&stateLock);
-    if (state.core==reinterpret_cast<std::uintptr_t>(core) && state.core &&
-        GetTickCount64()-state.refreshed<=leaseMilliseconds &&
-        *reinterpret_cast<const std::uint32_t*>(static_cast<const unsigned char*>(core)+0x10)==state.guid) {
+    const auto now=GetTickCount64();
+    const auto live=[&](const State& owner){
+        return receiver && owner.core==receiver && now-owner.refreshed<=leaseMilliseconds &&
+            *reinterpret_cast<const std::uint32_t*>(static_cast<const unsigned char*>(core)+0x10)==owner.guid;
+    };
+    const bool body=payload && live(state);
+    const bool exposure=payload && live(radiationState);
+    const auto source=(body||exposure)?static_cast<const unsigned char*>(payload)[0x79]:0u;
+    if (exposure && source==radiationState.radiationSource) {
+        ObjectIdentity identity;
+        if (objectIdentity(radiationState.pawn,identity) && sameIdentity(identity,radiationState.identity)) {
+            ++radiationState.incoming;radiationState.source=source;cancel=true;
+            float amount=0;
+            std::memcpy(&amount,payload,sizeof(amount));
+            if(std::isfinite(amount)&&amount>0){++radiationState.hits;radiationState.total+=amount;}
+        }
+    }
+    if (body) {
         // Native callers own a valid internal payload. This hook never follows
         // a stored pawn or reads unrelated receivers. The installed routine
         // reads this same float at 0x650c64 and source byte at 0x650d54.
         float amount=0;
         std::memcpy(&amount,payload,sizeof(amount));
-        const auto source=static_cast<const unsigned char*>(payload)[0x79];
         ++state.incoming; state.source=source;
         if (std::isfinite(amount) && amount>0 && attackSource(source,combatBuild==NativeGameBuild::Updated)) {
             std::uint32_t attacker=0xffffffffu;
@@ -320,10 +337,10 @@ bool verifiedProfile(HMODULE game) {
         bytesMatch(image,0x6900a11,structCaller,sizeof(structCaller));
 }
 
-void report() {
+void report(const State& owner=state,const wchar_t* name=L"native-combat-status.txt") {
     State snapshot;
-    AcquireSRWLockShared(&stateLock); snapshot=state; ReleaseSRWLockShared(&stateLock);
-    const auto file=root+L"native-combat-status.txt";
+    AcquireSRWLockShared(&stateLock); snapshot=owner; ReleaseSRWLockShared(&stateLock);
+    const auto file=root+name;
     const auto temp=file+L".tmp";
     FILE* output=nullptr;
     if (_wfopen_s(&output,temp.c_str(),L"wb") || !output) return;
@@ -335,6 +352,10 @@ void report() {
     const int closed=std::fclose(output);
     if (written>0 && closed==0) MoveFileExW(temp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING);
     else DeleteFileW(temp.c_str());
+}
+void releaseReceiver(State& owner,std::atomic<std::uintptr_t>& cachedCore) {
+    cachedCore.store(0,std::memory_order_release);
+    AcquireSRWLockExclusive(&stateLock);owner.core=0;owner.pawn=0;ReleaseSRWLockExclusive(&stateLock);
 }
 void visualReport() {
     VisualState snapshot;
@@ -423,6 +444,16 @@ bool coreGuid(std::uintptr_t core,std::uint32_t& guid) {
     __try {guid=*reinterpret_cast<const std::uint32_t*>(core+0x10);}
     __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
     return guid<0xfffffff0u;
+}
+void refreshReceiver(State& owner,std::atomic<std::uintptr_t>& cachedCore) {
+    AcquireSRWLockExclusive(&stateLock);
+    std::uintptr_t core=0;std::uint32_t guid=0;ObjectIdentity identity;
+    if (owner.core) {
+        if (readCore(owner.pawn,core) && core==owner.core && coreGuid(core,guid) && guid==owner.guid &&
+            objectIdentity(owner.pawn,identity) && sameIdentity(identity,owner.identity)) owner.refreshed=GetTickCount64();
+        else {cachedCore.store(0,std::memory_order_release);owner.core=0;owner.pawn=0;owner.error=8;}
+    }
+    ReleaseSRWLockExclusive(&stateLock);
 }
 struct CoreInfo {
     std::uintptr_t core=0;
@@ -529,24 +560,57 @@ extern "C" __declspec(dllexport) int zonefpv_combat_tick(void*) {
     // Lua calls this only after its current pawn identity is checked. Validate
     // its current ActorCore too: a changed native pool slot cannot inherit a
     // flight's shield or attack counters.
-    AcquireSRWLockExclusive(&stateLock);
-    std::uintptr_t core=0;
-    std::uint32_t guid=0;
-    ObjectIdentity identity;
-    if (state.core) {
-        if (readCore(state.pawn,core) && core==state.core && coreGuid(core,guid) && guid==state.guid &&
-            objectIdentity(state.pawn,identity) && sameIdentity(identity,state.identity)) state.refreshed=GetTickCount64();
-        else {receiveCore.store(0,std::memory_order_release);state.core=0;state.pawn=0;state.error=8;}
-    }
-    ReleaseSRWLockExclusive(&stateLock);return 0;
+    refreshReceiver(state,receiveCore);return 0;
 }
 extern "C" __declspec(dllexport) int zonefpv_combat_poll(void*) {report();return 0;}
 extern "C" __declspec(dllexport) int zonefpv_combat_disarm(void*) {
     // Synchronous lock handoff drains any callback state access before the Lua
     // caller returns the character and restores its original damage flags.
-    receiveCore.store(0,std::memory_order_release);
-    AcquireSRWLockExclusive(&stateLock);state.core=0;state.pawn=0;ReleaseSRWLockExclusive(&stateLock);
+    releaseReceiver(state,receiveCore);
     report();return 0;
+}
+extern "C" __declspec(dllexport) int zonefpv_radiation_init(void*) {
+    InitOnceExecuteOnce(&initialized,initialize,nullptr,nullptr);
+    AcquireSRWLockExclusive(&stateLock);
+    radiationState.ready=state.ready;radiationState.error=state.error;
+    ReleaseSRWLockExclusive(&stateLock);
+    report(radiationState,L"native-radiation-status.txt");return 0;
+}
+extern "C" __declspec(dllexport) int zonefpv_radiation_arm(void*) {
+    releaseReceiver(radiationState,radiationCore);
+    const auto file=root+L"native-radiation-control.txt";
+    unsigned long long token=0,address=0;unsigned source=0;char extra=0;
+    FILE* input=nullptr;bool parsed=false;
+    if (!_wfopen_s(&input,file.c_str(),L"rb") && input) {
+        char text[128]{};
+        const auto length=std::fread(text,1,sizeof(text)-1,input);
+        std::fclose(input);
+        parsed=length>0 && length<sizeof(text)-1 &&
+            sscanf_s(text,"ZFPVNR1 %llu %llx %u %c",&token,&address,&source,&extra,1u)==3 &&
+            token>0 && source>0 && source<=255 && !attackSource(source,combatBuild==NativeGameBuild::Updated);
+    }
+    DeleteFileW(file.c_str());
+    State candidate{};
+    candidate.pawn=static_cast<std::uintptr_t>(address);candidate.token=token;candidate.radiationSource=source;
+    const bool safe=parsed && readCore(candidate.pawn,candidate.core) && coreGuid(candidate.core,candidate.guid) &&
+        objectIdentity(candidate.pawn,candidate.identity);
+    AcquireSRWLockExclusive(&stateLock);
+    if (radiationState.ready && safe) {
+        candidate.ready=true;candidate.refreshed=GetTickCount64();radiationState=candidate;
+        radiationCore.store(candidate.core,std::memory_order_release);
+    } else if (radiationState.ready) radiationState.error=7;
+    ReleaseSRWLockExclusive(&stateLock);
+    report(radiationState,L"native-radiation-status.txt");return 0;
+}
+extern "C" __declspec(dllexport) int zonefpv_radiation_tick(void*) {
+    refreshReceiver(radiationState,radiationCore);return 0;
+}
+extern "C" __declspec(dllexport) int zonefpv_radiation_poll(void*) {
+    report(radiationState,L"native-radiation-status.txt");return 0;
+}
+extern "C" __declspec(dllexport) int zonefpv_radiation_disarm(void*) {
+    releaseReceiver(radiationState,radiationCore);
+    report(radiationState,L"native-radiation-status.txt");return 0;
 }
 extern "C" __declspec(dllexport) int zonefpv_visual_arm(void*) {
     quickVisualCount.store(0,std::memory_order_release);

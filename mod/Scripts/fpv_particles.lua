@@ -160,12 +160,17 @@ local probes={
     {tag='Vec3',method='SetVariableVec3',value={X=1.25,Y=-2.5,Z=3.75},size=12,format='<fff'},
     {tag='Position',method='SetVariablePosition',value={X=11.25,Y=22.5,Z=33.75},size=12,format='<fff'}
 }
+local colorProbe={tag='LinearColor',method='SetVariableLinearColor',value={R=.125,G=.25,B=.5,A=.75},size=16,format='<ffff'}
+local colorProbeName='User.ZoneFPVTypeLinearColor'
 local function calibrate(component)
     local markers={}
     for _,p in ipairs(probes) do
         local key='User.ZoneFPVType'..p.tag
         component[p.method](component,FName(key),p.value);markers[key]=p
     end
+    local colorRequested=pcall(function()
+        component:SetVariableLinearColor(FName(colorProbeName),colorProbe.value)
+    end)
     local vars,data=variables(component);local n=count(data);local types={};local found=0;local alias=false
     for _,v in ipairs(vars) do
         local p=markers[v.name]
@@ -199,6 +204,19 @@ local function calibrate(component)
         end
     end
     if found~=#probes then error('Niagara calibration markers missing') end
+    if colorRequested then
+        for _,v in ipairs(vars) do
+            if v.name==colorProbeName and v.signature and not types[v.signature] then
+                local ok,raw=pcall(bytes,data,n,v.offset,colorProbe.size)
+                if ok then
+                    local r,g,b,a=string.unpack(colorProbe.format,raw)
+                    local color=colorProbe.value
+                    if r==color.R and g==color.G and b==color.B and a==color.A then types[v.signature]=colorProbe end
+                end
+                break
+            end
+        end
+    end
     local detail='distinct native types'
     if alias then
         local positions=worldPositions(component,true);local names={}
@@ -284,8 +302,15 @@ local function create(g,s,source,asset,path)
     if not ok then destroy(e);error(err) end
     return e
 end
-local function layout(g,e)
-    local vars=variables(e.source);local descriptors={};local target
+local function particleInputs(source,leaf)
+    local vars=variables(source)
+    if leaf then return vars end
+    for _,v in ipairs(vars) do
+        if v.name=='User.AttractorPosition' then return vars end
+    end
+end
+local function layout(g,e,vars)
+    local descriptors={};local target
     local alias=false;for _,p in pairs(g.types) do if p.positionMethod then alias=true;break end end
     local positions=worldPositions(e.source,alias)
     for _,v in ipairs(vars) do
@@ -302,9 +327,6 @@ local function layout(g,e)
             elseif p and p.tag=='Position' then error('unhandled weather world position '..v.name)
             elseif not p then error('unsupported weather input '..v.name..' ('..tostring(v.signature)..')') end
         end
-    end
-    if not target and not e.leaf then
-        error('weather asset has no verified AttractorPosition input')
     end
     e.parameters=descriptors;e.target=target;e.worldPositions=positions
     local detail={};for _,v in ipairs(descriptors) do detail[#detail+1]=v.name..':'..v.type.tag end
@@ -357,10 +379,13 @@ local function sync(e,position)
         end
         if e.lastValues[v.name]~=raw then
             if p.tag~='Position' then
-                local a,b,c=string.unpack(p.format,raw);value=a
+                local a,b,c,d=string.unpack(p.format,raw);value=a
                 if p.tag=='Vec3' then
                     if not finite(a) or not finite(b) or not finite(c) then error('non-finite Niagara wind vector') end
                     value={X=a,Y=b,Z=c}
+                elseif p.tag=='LinearColor' then
+                    if not finite(a) or not finite(b) or not finite(c) or not finite(d) then error('non-finite Niagara color') end
+                    value={R=a,G=b,B=c,A=d}
                 elseif p.tag=='Bool' then value=a~=0
                 elseif not finite(a) then error('non-finite Niagara scalar') end
             end
@@ -479,9 +504,13 @@ function M.update(s,now,root,log)
             elseif not g.failed[path] then
                 local created
                 local ok,err=pcall(function()
+                    -- A weather transition can expose the template before its
+                    -- native provider supplies the required world position.
+                    local vars=particleInputs(c,path==leafPath)
+                    if not vars then return end
                     created=create(g,s,c,asset,path)
                     if created.leaf then created.statusAt=now+5;created.statusRemaining=2 end
-                    local detail=layout(g,created);g.entries[path]=created
+                    local detail=layout(g,created,vars);g.entries[path]=created
                     report(g,path..' ready; '..g.calibrationDetail..'; '..detail,log)
                     if created.render then
                         local r=created.render
@@ -519,7 +548,9 @@ function M.update(s,now,root,log)
             local active
             if copyValues then
                 -- Refresh offsets after native providers change their layout.
-                layout(g,e);sync(e,position)
+                local vars=particleInputs(e.source,e.leaf)
+                if not vars then retired=true;error('native weather position temporarily unavailable')end
+                layout(g,e,vars);sync(e,position)
                 active=call(e.source,'IsActive')
                 if type(active)~='boolean' then error('native weather activation unavailable') end
             end
