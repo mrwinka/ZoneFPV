@@ -717,7 +717,11 @@ exit=function(reason)
     pcall(publishScan,clock(),nil,false,current)
     -- Restore in independent protected calls, so a failed camera call cannot strand input.
     local function restore(label,fn)
-        local ok,err=pcall(fn);if not ok then log('Restore '..label..': '..tostring(err)) end
+        local started=clock()
+        local ok,err=pcall(fn)
+        local ms=(clock()-started)*1000
+        if ms>=20 then log(string.format('Slow return: %s %.1f ms',label,ms))end
+        if not ok then log('Restore '..label..': '..tostring(err)) end
     end
     restore('radio epoch',function()
         if s.radio and s.radio.model then s.radio.model:close(s,s.experimentEpoch)end
@@ -1715,6 +1719,22 @@ local function update()
     markStage('post-movement hazards and combat')
     if s.pendingDetonation then
         local position=s.pendingDetonation;s.pendingDetonation=nil
+        -- The hidden player can still be the drone's NPC target. Return it
+        -- before the engine collects nearby actors, keeping the flight guards
+        -- until normal exit. Never resolve an impact at a failed proxy return.
+        local body=(s.combat and s.combat.proxy) or s.npcAnchor
+        if body then
+            local ok,home=pcall(function()
+                if not same(s.pc.Pawn,s.pawn) or (body.pawn and not same(body.pawn,s.pawn))then return false end
+                local target=body.position
+                s.pawn:SetActorEnableCollision(false)
+                droneCollision.teleport(s.pawn,target)
+                local at=s.pawn:K2_GetActorLocation()
+                return (at.X-target.X)^2+(at.Y-target.Y)^2+(at.Z-target.Z)^2<=4
+            end)
+            if not ok or not home then exit('player return failed before impact');return end
+            body.returnedHome=true
+        end
         local fired,code=droneWeapons.detonate(s,position,gameplay,log)
         exit(fired and 'kamikaze impact' or ('kamikaze payload unavailable: '..tostring(code)))
         return

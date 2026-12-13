@@ -100,6 +100,8 @@ local function setup(warm)
     end
     fixture.library=object('Default__WidgetBlueprintLibrary',fixture.meta)
     fixture.layout=object('Default__WidgetLayoutLibrary',fixture.meta)
+    fixture.library.full='WidgetBlueprintLibrary /Script/UMG:Default__WidgetBlueprintLibrary'
+    fixture.layout.full='WidgetLayoutLibrary /Script/UMG.Default__WidgetLayoutLibrary'
     fixture.textureClass=object('Texture2D',fixture.meta);fixture.textureClass.classObject=true;fixture.textureClass.full='Class /Script/Engine:Texture2D'
     fixture.texture=object('PrivateAtlas',fixture.textureClass);fixture.texture.texture=true
     fixture.texture.full='Texture2D /Engine/Transient.PrivateAtlas'

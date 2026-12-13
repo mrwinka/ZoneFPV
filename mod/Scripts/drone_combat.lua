@@ -158,7 +158,13 @@ local function setupHooks(g,a)
         g.feedbackFailure='native ReceiveDamage: '..tostring(g.nativeFeedbackFailure)..'; Blueprint: '..tostring(g.blueprintFeedbackFailure)
     end
 end
-local function parkProxy(g)
+local function alreadyHome(a)
+    if not a.returnedHome then return false end
+    local ok,at=pcall(function()return copy(a.pawn:K2_GetActorLocation())end)
+    local p=a.position
+    return ok and at and at.X==p.X and at.Y==p.Y and at.Z==p.Z
+end
+local function parkProxy(g,exiting)
     local a=g.proxy;if not a or not a.lastPosition or not valid(a.pawn)then return end
     if g.aggression and g.aggression.prepare then
         local ok,err=pcall(g.aggression.prepare,g.aggression)
@@ -168,6 +174,7 @@ local function parkProxy(g)
     -- reacquire the same pawn at the destroyed drone's position.
     a.reactionStopped=true
     a.pawn:SetActorEnableCollision(false)
+    if exiting and alreadyHome(a)then return end
     local target={X=a.position.X,Y=a.position.Y,Z=a.position.Z-5000}
     teleport(a.pawn,target);a.lastPosition=target
 end
@@ -180,7 +187,7 @@ local function clearAggression(g)
 end
 local function restoreProxy(g)
     if g.buttstockGuard then g.buttstockGuard:restore()end
-    local parked,parkError=pcall(parkProxy,g)
+    local parked,parkError=pcall(parkProxy,g,true)
     if not parked then emit(g,'proxy parking: '..tostring(parkError))end
     -- Keep the native damage/effect shield while ResetAI runs. Restoration of
     -- the actual body happens only after its drone-acquired focus is cleared.
@@ -195,7 +202,7 @@ local function restoreProxy(g)
     if valid(a.pawn) then
         -- Returning the body before enabling its original collision prevents an
         -- overlap at the drone location from affecting the returned character.
-        restore('position',function() teleport(a.pawn,a.position) end)
+        restore('position',function() if not alreadyHome(a)then teleport(a.pawn,a.position)end end)
         if valid(a.capsule) then
             if a.collisionMode~=nil then restore('capsule collision',function() a.capsule:SetCollisionEnabled(a.collisionMode) end) end
         end

@@ -1632,7 +1632,12 @@ local function updateNativeArea(g,s,status)
     -- forever, even though every pass reaches its own tail. New/changed rows
     -- enter the next finite census and normal discovery; all selected actors,
     -- roots, captures and writes still require their independent fresh proofs.
-    local censusCurrent=area.censusReady==true
+    -- A single-tick census cannot cover a new multi-tick region. Once
+    -- a multi-tick pass completes, keep its result through incremental
+    -- cache churn. A doubling of the snapshot requires a fresh pass.
+    local previous=area.censusSize or 0
+    local censusCurrent=area.censusReady==true and (area.entryCount<=16
+        or (previous>16 and area.entryCount<previous*2))
     g.nativeAreaPreparing=not censusCurrent or(area.notDiscovered or 0)>0 or(area.discovering or 0)>0
         or(g.initialScans or 0)>0 or area.queuedFields>0 or area.settling>0
     -- Metadata completeness is deliberately kept separate from this native

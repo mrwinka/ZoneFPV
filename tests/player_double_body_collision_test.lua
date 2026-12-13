@@ -194,6 +194,138 @@ test('live sta04 shadow selects the exact authored SEVA full body',function()
  check(c.bones.Bone1.Translation.Z==body.bones[2].Translation.Z,'exact bone pose path is retained')
  M.restore(s);StaticFindObject=find
 end)
+for _,id in ipairs({'ban_01','ban_06','ban_10','dol_01','dol_03','dol_04','mer_01','mil_01','mil_04','mon_01','mon_03','mon_04','mon_05','sci_17','sci_18','sci_19','skif_03','sta_03','sta_04','sta_05','sta_09','sta_22','svo_01','svo_02','svo_03','war_01','war_02','sta_21'})do
+local servo=({sta_05=true,dol_04=true,mon_05=true,sta_21=true,svo_03=true,war_02=true})[id]
+test('armor components '..id,function()
+ local function variant(path)return (path:gsub('/sta/','/'..id:match('^%a+')..'/'):gsub('sta_05',id))end
+ local s,game,body=fixture()
+ local shadow=variant('/Game/_STALKER2/SkeletalMeshes/player/sta/sta_05/SK_pla_sta_05_SHA.SK_pla_sta_05_SHA')
+ local fullPath=variant('/Game/_STALKER2/SkeletalMeshes/characters/sta/sta_05/SK_ful_sta_05.SK_ful_sta_05')
+ if id=='skif_03' then fullPath='/Game/_STALKER2/SkeletalMeshes/characters/full_merged/SK_SKIF_01_Full_Merged.SK_SKIF_01_Full_Merged' end
+ shadow=id=='sta_21' and fullPath or shadow
+ body.asset.path='Object '..shadow:gsub('%.([^%./]+)$',':%1')
+ local gray=body.materials[1];local color=B.object({name='ExoAuthoredBodyColor'})
+ local full=B.object({class=classes.SkeletalMesh,path='Object '..fullPath:gsub('%.([^%./]+)$',':%1'),boneCount=2,materials={color}})
+ local find=StaticFindObject;local lookups=0;local logs={}
+ StaticFindObject=function(path,...)
+  if path==fullPath then lookups=lookups+1;return full end
+  local head=({mon_03='mon_03',sci_19='sci_19'})[id] or 'sta_04'
+  local root='/Game/_STALKER2/SkeletalMeshes/characters/'
+  local helmet=root..head:sub(1,3)..'/'..head..'/SK_hea_'..head..'_a.SK_hea_'..head..'_a'
+  local glove=({mon_04='g',mon_05='g',sta_03='a',sta_09='a',sta_22='a',svo_01='a',ban_01='a',ban_06='a',ban_10='a',mil_01='a'})[id] or 'd'
+  if path==helmet or path==root..'_han/SK_glo_gen_01_'..glove..'.SK_glo_gen_01_'..glove or path==variant('/Game/_STALKER2/SkeletalMeshes/characters/sta/sta_05/SK_exo_sta_05_a.SK_exo_sta_05_a') then
+   return B.object({class=classes.SkeletalMesh,path='Object '..path:gsub('%.([^%./]+)$',':%1'),boneCount=2,materials={color}})
+  end
+  return find(path,...)
+ end
+ check(M.start(s,game,0,function(line)logs[#logs+1]=line end));local g=s.playerDouble;local c=g.actor.components[1]
+ if id=='skif_03' then check(#g.actor.components==1)
+ else
+  check(g.headParts==1 and g.handsParts==1 and g.handsBones==2,g.headRoute)
+  check(#g.actor.components==(servo and 4 or 3) and (not servo or g.servoParts==1))
+ end
+ if id~="sta_21" then
+ check(c.asset==full and c:GetMaterial(0)==color and c.materials[1]==nil,
+  'retain authored materials for '..id)
+ check(lookups==1 and body.materials[1]==gray and body.asset.path:find('SK_pla_'..id..'_SHA',1,true))
+ check(table.concat(logs,'\n'):find(shadow:gsub('%.([^%./]+)$',':%1'),1,true)
+  and table.concat(logs,'\n'):find(id=='skif_03' and 'Skif merged fallback' or 'exact authored shadow/full pair',1,true),'observed source and exact route must be logged')
+ else check(c.asset==body.asset)end
+ check(c.bones.Bone1.Translation.Z==body.bones[2].Translation.Z,'exact bone pose path is retained')
+ M.restore(s);StaticFindObject=find
+end)
+end
+test('rendered armor keeps its materials and falls back independently for missing helmet and gloves',function()
+ for _,id in ipairs({'mon_03','mon_05'})do
+  local s,game,gray=fixture()
+  local real=B.source(s.pawn,classes.SkeletalMeshComponent,'RenderedArmor')
+  local root='/Game/_STALKER2/SkeletalMeshes/characters/'
+  real.asset.path='SkeletalMesh '..root..'mon/'..id..'/SK_ful_'..id..'.SK_ful_'..id
+  s.pawn.ShadowMesh=real;s.pawn.components={gray,s.pawn.Mesh,real}
+  local find=StaticFindObject
+  local helmet=root..'sta/sta_04/SK_hea_sta_04_a.SK_hea_sta_04_a'
+  local gloves=root..'_han/SK_glo_gen_01_d.SK_glo_gen_01_d'
+  StaticFindObject=function(path,...)
+   if path==helmet or path==gloves then
+    return B.object({class=classes.SkeletalMesh,path='SkeletalMesh '..path,boneCount=2,materials={B.object()}})
+   end
+   return find(path,...)
+  end
+  check(M.start(s,game,0));local g=s.playerDouble;local c=g.actor.components[1]
+  check(c.asset==real.asset and c.materials[1]==real.materials[1])
+  check(g.headParts==1 and g.headPath==helmet and g.handsParts==1 and g.handsPath==gloves)
+  M.restore(s);StaticFindObject=find
+ end
+end)
+test('missing gloves use compatible hands and preserve original source',function()
+ local s,game,body=fixture()
+ local root='/Game/_STALKER2/SkeletalMeshes/'
+ body.asset.path='SkeletalMesh '..root..'player/sta/sta_05/SK_pla_sta_05_SHA.SK_pla_sta_05_SHA'
+ local source=body.asset
+ local find=StaticFindObject
+ local hands=root..'characters/_han/SK_han_01_b.SK_han_01_b'
+ StaticFindObject=function(path,...)
+  if path==hands or path==root..'characters/sta/sta_05/SK_ful_sta_05.SK_ful_sta_05' then
+   return B.object({class=classes.SkeletalMesh,path='SkeletalMesh '..path,boneCount=2,materials={B.object()}})
+  end
+  return find(path,...)
+ end
+ check(M.start(s,game,0));local g=s.playerDouble
+ check(g.handsParts==1 and g.handsPath==hands and g.handsBones==2)
+ check(g.renderWarnings['armor hands SK_glo_gen_01_d'] and body.asset==source)
+ M.restore(s);StaticFindObject=find
+end)
+test('visible STA-05 shadow still receives color, helmet, servos and hands',function()
+ for _,accessory in ipairs({false,true})do
+ local s,game,body=fixture()
+ local strap=B.source(s.pawn,classes.StaticMeshComponent,'Strap')
+ if accessory then table.insert(s.pawn.components,strap)end
+ body.bVisible=true;body.bHiddenInGame=false;body.bRenderInMainPass=true
+ local base='/Game/_STALKER2/SkeletalMeshes/'
+ body.asset.path='SkeletalMesh '..base..'player/sta/sta_05/SK_pla_sta_05_SHA.SK_pla_sta_05_SHA'
+ local full=base..'characters/sta/sta_05/SK_ful_sta_05.SK_ful_sta_05'
+ local find=StaticFindObject
+ local color=B.object({name='ExoColor'})
+ StaticFindObject=function(path,...)
+  if type(path)=='string' and path:find(base..'characters/',1,true)==1 then
+   return B.object({class=classes.SkeletalMesh,path='SkeletalMesh '..path,boneCount=2,materials={color}})
+  end
+  return find(path,...)
+ end
+ check(M.start(s,game,0));local g=s.playerDouble
+ check(g.bodyFullPath==full and g.actor.components[1]:GetMaterial(0)==color,'visible shadow stayed gray')
+ check(g.headParts==1 and g.handsParts==1 and g.servoParts==1)
+ if accessory then check(g.parts==2 and g.actor.components[2].asset==strap.asset) end
+ M.restore(s);StaticFindObject=find
+ end
+end)
+test('BAN and MON allow only the four verified extra roll leaves',function()
+ for _,bad in ipairs({false,true})do
+  local s,game,body=fixture()
+  local shadow='/Game/_STALKER2/SkeletalMeshes/player/mon/mon_05/SK_pla_mon_05_SHA.SK_pla_mon_05_SHA'
+  local fullPath='/Game/_STALKER2/SkeletalMeshes/characters/mon/mon_05/SK_ful_mon_05.SK_ful_mon_05'
+  local names={'jnt_root','jnt_l_foot','jnt_r_foot','jnt_l_shoulder','jnt_r_shoulder'}
+  local poses,parents={},{jnt_root='None'}
+  body.bones={};body.asset.path='SkeletalMesh '..shadow;body.asset.boneCount=5
+  for i=1,5 do
+   body.bones[i]=B.t(i,2,i);poses[names[i]]=body.bones[i]
+   if i>1 then
+    parents[names[i]]='jnt_root'
+    names[i+4]=names[i]..'_roll';parents[names[i+4]]=names[i]
+   end
+  end
+  if bad then parents.jnt_l_foot_roll='jnt_r_foot' end
+  function body:GetBoneName(i)return names[i+1]end
+  function body:GetParentBone(n)return parents[n]end
+  function body:GetSocketTransform(n)return poses[n]end
+  body.asset.names=names;body.asset.parents=parents
+  local full=B.object({class=classes.SkeletalMesh,path='SkeletalMesh '..fullPath,boneCount=9,names=names,parents=parents,materials={B.object()}})
+  local find=StaticFindObject
+  StaticFindObject=function(path,...)if path==fullPath then return full end;return find(path,...)end
+  check(M.start(s,game,0));check(s.playerDouble.actor.components[1].asset==(bad and body.asset or full))
+  M.restore(s);StaticFindObject=find
+ end
+end)
 test('unmapped shadow identity is explicit and does not select an arbitrary body',function()
  local s,game,body=fixture();body.asset.path='SkeletalMesh /Game/Unknown/Proxy.Proxy';local logs={}
  check(M.start(s,game,0,function(line)logs[#logs+1]=line end));local c=s.playerDouble.actor.components[1]

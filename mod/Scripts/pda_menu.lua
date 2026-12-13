@@ -424,7 +424,7 @@ function M.new(opts)
         local lines,line={},''
         local full=measure(value)
         if full<=width then line=value else
-            for word in value:gmatch('%S+')do
+            for word in value:gmatch('[^ \t\r\n\v\f]+')do -- keep UTF-8 bytes intact across locales
                 local candidate=line==''and word or line..' '..word
                 if measure(candidate)>width and line~=''then lines[#lines+1]=line;line=''end
                 if line~=''then line=line..' '..word else line=word end

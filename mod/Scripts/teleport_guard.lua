@@ -60,7 +60,7 @@ end
 function M.restore(s)
     local g=s.teleportGuard;if not g then return end
     for _,e in pairs(g.components)do
-        if valid(e.object) then call(e.object,'SetGenerateOverlapEvents',e.enabled) end
+        if valid(e.object) and call(e.object,'GetGenerateOverlapEvents')~=e.enabled then call(e.object,'SetGenerateOverlapEvents',e.enabled) end
     end
     s.teleportGuard=nil
 end

@@ -198,7 +198,10 @@ cm.ModifierList=array(m,fresh)
 guard.update(s,20.001,sys)
 local oldGuard=s.visualGuard
 guard.restore(s)
-assert(removed==2 and handlers['/Script/Engine.PlayerCameraManager:StartCameraFade']
+-- Observer registrations persist across flights; restoration disarms their target.
+assert(removed==0 and handlers['/Script/Engine.CameraModifier:EnableModifier']==enable
+ and handlers['/Script/Engine.PlayerCameraManager:StartCameraShake'].pre==shake
+ and handlers['/Script/Engine.PlayerCameraManager:StartCameraFade']
  and handlers['/Script/Engine.PlayerCameraManager:SetManualCameraFade']
  and not m.disabled and m.Alpha==.9 and not fresh.disabled and fresh.Alpha==.7)
 fade({get=function()error('expired camera must never be read')end})
@@ -289,7 +292,8 @@ for i=1,32 do
 end
 assert(s.visualGuard.materialCount==32 and extra[29].scalar==0 and extra[30].scalar==.7 and extra[32].scalar==.7)
 guard.restore(s)
-assert(removed==3 and concussion.scalar==.33 and blinking.scalar==.42 and hdrBlinking.scalar==.52)
+assert(removed==0 and handlers['/Script/Engine.MaterialInstanceDynamic:SetScalarParameterValue'].pre==materialCallback
+ and concussion.scalar==.33 and blinking.scalar==.42 and hdrBlinking.scalar==.52)
 for i=1,29 do assert(extra[i].scalar==.1)end
 materialCallback({get=function()error('expired material context must never be inspected')end})
 assert(unrelatedMaterial.scalar==.7 and scans==1,'one initial MID lookup per flight')
@@ -327,6 +331,9 @@ assert(late.scalar==0,'a newly loaded effect must not be lost behind an earlier 
 guard.restore(s);assert(late.scalar==.49)
 -- A native registration entry does not imply a live UFunction. Availability
 -- are checked once per flight, without periodic global-pool lookups.
+-- Simulate a fresh module before the first registration. An already
+-- registered observer intentionally skips repeated UFunction lookups.
+guard=dofile('mod/Scripts/visual_guard.lua');observer=nil;handlers={}
 local hooksLoaded=false
 local shakePath='/Script/Engine.PlayerCameraManager:StartCameraShake'
 local scalarPath='/Script/Engine.MaterialInstanceDynamic:SetScalarParameterValue'

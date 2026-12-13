@@ -6,21 +6,35 @@ local here=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
 local loader=dofile(here..'asset_loader.lua').new()
 -- Exact authored shadow/full pairs from BodyMeshPrototypes. Only a matching
 -- source path qualifies; no arbitrary character or inferred outfit is used.
-local fullBodies={
-    ['/Game/_STALKER2/SkeletalMeshes/player/sel/sel_07/SK_pla_sel_07_SHA.SK_pla_sel_07_SHA']=
-        '/Game/_STALKER2/SkeletalMeshes/characters/sel/sel_07/SK_ful_sel_07.SK_ful_sel_07',
-    ['/Game/_STALKER2/SkeletalMeshes/player/sta/sta_04/SK_pla_sta_04_SHA.SK_pla_sta_04_SHA']=
-        '/Game/_STALKER2/SkeletalMeshes/characters/sta/sta_04/SK_ful_sta_04.SK_ful_sta_04'
-}
--- All four authored sta04 head composites use this same helmet, body parent
--- and skeleton. Their face-specific masks are separate SKEL_fac assets and
--- are deliberately not selected from an unrelated character.
-local authoredHeads={
-    ['/Game/_STALKER2/SkeletalMeshes/characters/sta/sta_04/SK_ful_sta_04.SK_ful_sta_04']=
-        '/Game/_STALKER2/SkeletalMeshes/characters/sta/sta_04/SK_hea_sta_04_a.SK_hea_sta_04_a'
-}
+local fullBodies,exoParts,authoredHeads,gloves={},{},{},{}
+local lightGloves={ban_01=true,ban_06=true,ban_10=true,mil_01=true,sta_03=true,sta_09=true,sta_22=true,svo_01=true}
+local meshRoot='/Game/_STALKER2/SkeletalMeshes/'
+local function mesh(folder,name)return meshRoot..folder..'/'..name..'.'..name end
+local closedHelmet=mesh('characters/sta/sta_04','SK_hea_sta_04_a')
+local skifMerged=mesh('characters/full_merged','SK_SKIF_01_Full_Merged')
+local exos={sta_05=true,dol_04=true,mon_05=true,sta_21=true,svo_03=true,war_02=true}
+-- Only map source paths present in the cooked player inventory. Open head
+-- parts need a separate face, so use a closed helmet as a visual fallback.
+for _,id in ipairs({
+    'ban_01','ban_06','ban_10','dol_01','dol_03','dol_04','mer_01','mil_01','mil_04',
+    'mon_01','mon_03','mon_04','mon_05','sci_17','sci_18','sci_19','sel_07','skif_03',
+    'sta_03','sta_04','sta_05','sta_09','sta_21','sta_22','svo_01','svo_02','svo_03','war_01','war_02'
+})do
+    local folder=id:match('^%a+')..'/'..id
+    local full=id=='skif_03' and skifMerged or mesh('characters/'..folder,'SK_ful_'..id)
+    if id~='sta_21'then fullBodies[mesh('player/'..folder,'SK_pla_'..id..'_SHA')]=full end
+    if exos[id]then exoParts[full]=mesh('characters/'..folder,'SK_exo_'..id..'_a') end
+    if id~='sel_07' and id~='skif_03' then
+        local dedicated=id=='mon_03' or id=='sci_19'
+        authoredHeads[full]=dedicated and mesh('characters/'..folder,'SK_hea_'..id..'_a') or closedHelmet
+        local glove=lightGloves[id] and 'a' or (id=='mon_04' or id=='mon_05') and 'g' or 'd'
+        gloves[full]=mesh('characters/_han','SK_glo_gen_01_'..glove)
+    end
+end
 local selFull='/Game/_STALKER2/SkeletalMeshes/characters/sel/sel_07/SK_ful_sel_07.SK_ful_sel_07'
 local bareFace='/Game/_STALKER2/SkeletalMeshes/characters/_fac/fac_30_19/SK_fac_30_19.SK_fac_30_19'
+local rollParents={jnt_l_foot_roll='jnt_l_foot',jnt_r_foot_roll='jnt_r_foot',
+    jnt_l_shoulder_roll='jnt_l_shoulder',jnt_r_shoulder_roll='jnt_r_shoulder'}
 local bareHands='/Game/_STALKER2/SkeletalMeshes/characters/_han/SK_han_01_b.SK_han_01_b'
 local bareSources={
     '/Game/_STALKER2/SkeletalMeshes/player/sel/sel_07/SK_pla_sel_07.SK_pla_sel_07',
@@ -84,12 +98,14 @@ local function assignSkeletalMesh(c,row,alive)
             if row.fullAsset then
                 alive();fn(c,row.fullAsset,true);alive()
                 assert(same(meshAsset(c),row.fullAsset),'player full body asset assignment failed')
-                local compatible=call(c,'GetNumBones')==#row.bones
+                local count=call(c,'GetNumBones')
+                local extraRolls=count==#row.bones+4
+                local compatible=count==#row.bones or extraRolls
                 alive()
                 if compatible then
                     local expected={};for _,bone in ipairs(row.bones)do expected[bone.key]=bone end
                     local seen={}
-                    for i=0,#row.bones-1 do
+                    for i=0,count-1 do
                         alive()
                         local boneName=call(c,'GetBoneName',i)
                         alive()
@@ -98,7 +114,10 @@ local function assignSkeletalMesh(c,row,alive)
                         local parent=call(c,'GetParentBone',boneName)
                         alive()
                         parent=type(parent)=='string'and parent or call(parent,'ToString')
-                        if not bone or seen[key]or parent~=bone.parent then compatible=false;break end
+                        -- Four leaf roll bones in BAN/MON bodies inherit their parent pose.
+                        local roll=extraRolls and key and rollParents[key]
+                        if not key or seen[key] or not parent or not ((bone and parent==bone.parent)
+                            or (not bone and roll and parent==roll and expected[parent])) then compatible=false;break end
                         seen[key]=true
                     end
                 end
@@ -403,10 +422,12 @@ local function configuredBody(g,s,rows)
     local row=rows[1];local sourcePath=metadataPath(row.asset);local fullPath
     g.bodySourceAsset=type(sourcePath)=='string'and sourcePath:sub(1,512)or 'metadata unavailable'
     g.bodyRoute=#rows~=1 and 'multiple captured parts'or g.bodySource=='rendered body'and 'rendered source'or 'unmapped shadow source'
-    if #rows~=1 or g.bodySource=='rendered body'then return end
+    -- Visibility alone does not distinguish an actual outfit from a visible
+    -- shadow proxy. Replace only the exact known single-mesh shadow paths.
+    if #rows~=1 then return end
     for shadow,full in pairs(fullBodies)do if assetPathMatches(sourcePath,shadow)then fullPath=full;break end end
     if not fullPath then return end
-    g.bodyRoute='exact authored shadow/full pair';g.bodyFullPath=fullPath
+    g.bodyRoute=fullPath==skifMerged and 'Skif merged fallback' or 'exact authored shadow/full pair';g.bodyFullPath=fullPath
     if fullPath==selFull then
         local arms=unwrap(read(s.pawn,'Mesh'));local asset=arms and meshAsset(arms)
         local path=metadataPath(asset)
@@ -700,18 +721,13 @@ local function createUnarmored(g,s,rows,poseClass)
     g.handsRoute=g.handsParts==1 and 'authored sel07 bare hands; captured body pose'or 'unarmored hands unavailable'
     g.headMs=g.headMs+math.max(0,((M.clock or os.clock)()-started)*1000)
 end
-local function createAuthoredHead(g,s,rows,poseClass)
-    g.headParts,g.headBones,g.headMs=0,0,0
-    g.headRoute=#rows~=1 and 'captured modular parts; no authored addition'or 'no qualified authored head'
-    local body=rows[1]
-    local path=#rows==1 and body.fullAssigned and authoredHeads[g.bodyFullPath]
-    if not path then return end
-    g.headPath=path
-    local started=(M.clock or os.clock)()
+local function attachPosePart(g,s,body,poseClass,path,servo)
     local component
+    local hands=path==g.handsPath
+    local kind=hands and 'armor hands' or servo and 'exo servos' or 'authored head'
     local function alive()
         assert(current(g,s)and sourceCurrent(g,body)and carrierCurrent(g)
-            and(not component or componentCurrent(g,component)),'player head pose source or ownership changed')
+            and(not component or componentCurrent(g,component)),'player part pose source or ownership changed')
     end
     local ok,why=pcall(function()
         alive()
@@ -721,11 +737,11 @@ local function createAuthoredHead(g,s,rows,poseClass)
         local asset,reason=guarded:load(path)
         alive()
         assert(valid(asset)and assetPathMatches(metadataPath(asset),path)
-            and exactClass(call(asset,'GetClass'),'SkeletalMesh'),reason or 'exact authored helmet unavailable')
-        local assetIdentity=assert(token(asset),'player helmet asset identity unavailable')
+            and exactClass(call(asset,'GetClass'),'SkeletalMesh'),reason or 'exact authored part unavailable')
+        local assetIdentity=assert(token(asset),'player part asset identity unavailable')
         local c=g.actor:AddComponentByClass(poseClass,false,unit,true)
-        assert(valid(c)and same(call(c,'GetOwner'),g.actor),'player helmet component ownership unavailable')
-        component={object=c,identity=assert(token(c),'player helmet identity unavailable')}
+        assert(valid(c)and same(call(c,'GetOwner'),g.actor),'player part component ownership unavailable')
+        component={object=c,identity=assert(token(c),'player part identity unavailable')}
         g.components[#g.components+1]=component
         alive();c:SetVisibility(false,false);alive();c:SetHiddenInGame(false,false)
         alive();c:SetMobility(2);alive();c:SetCollisionEnabled(0);alive();c:SetGenerateOverlapEvents(false)
@@ -735,38 +751,50 @@ local function createAuthoredHead(g,s,rows,poseClass)
         for _,name in ipairs({'SetSkinnedAssetAndUpdate','SetSkeletalMesh'})do
             local fn=reflectedFunction(c,name)
             if fn then
-                alive();assert(matches(assetIdentity,asset),'player helmet asset changed before assignment')
+                alive();assert(matches(assetIdentity,asset),'player part asset changed before assignment')
                 fn(c,asset,true);alive();assigned=true;break
             end
         end
-        assert(assigned and same(meshAsset(c),asset),'player helmet asset assignment failed')
+        assert(assigned and same(meshAsset(c),asset),'player part asset assignment failed')
         local count=c:GetNumBones();alive()
-        assert(finite(count)and count>0 and count%1==0 and count<=#body.bones,'player helmet skeleton size differs')
+        assert(finite(count)and count>0 and count%1==0 and (count<=#body.bones or (servo and count<=1024)),'player part skeleton size differs')
         local expected,selected={},{}
         for _,bone in ipairs(body.bones)do expected[bone.key]=bone end
+        -- Read-only bone enumeration: check the component on each read,
+        -- renew full ownership every eight bones and before any mutation.
         for i=0,count-1 do
-            alive();local name=c:GetBoneName(i);alive()
+            if i%8==0 then alive()else lease(g,s);assert(valid(c))end
+            local name=c:GetBoneName(i);lease(g,s);assert(valid(c))
             local key=boneKey(name);local bone=expected[key]
-            local parent=c:GetParentBone(name);alive()
-            assert(bone and not selected[key]and boneKey(parent)==bone.parent,'player helmet bone names or parents differ')
-            selected[key]=true
+            local parent=c:GetParentBone(name);lease(g,s)
+            if bone or not servo then
+                assert(bone and not selected[key]and boneKey(parent)==bone.parent,'player part bone names or parents differ')
+                selected[key]=true
+            end
         end
+        assert(next(selected),'no matching pose bones')
         -- Keep the helmet asset's own materials. Its transform and each proven
         -- component-space bone come from the captured body, never a bind pose.
         alive();c.VisibilityBasedAnimTickOption=0
         alive();c:SetCastShadow(true);alive();g.actor:FinishAddComponent(c,false,unit)
-        alive();assert(same(meshAsset(c),asset)and c:GetNumBones()==count,'player helmet asset changed during registration')
+        alive();assert(same(meshAsset(c),asset)and c:GetNumBones()==count,'player part asset changed during registration')
         alive();c:K2_SetWorldTransform(body.transform,false,{},true)
         for _,bone in ipairs(body.bones)do
             if selected[bone.key]then alive();c:SetBoneTransformByName(bone.name,bone.transform,1)end
         end
         for _,bone in ipairs(body.bones)do
             if selected[bone.key]then
-                alive();assert(poseMatches(bone.transform,c:GetBoneTransformByName(bone.name,1)),'player helmet pose verification failed')
+                lease(g,s);assert(valid(c));assert(poseMatches(bone.transform,c:GetBoneTransformByName(bone.name,1)),'player part pose verification failed')
             end
         end
         alive();c:SetComponentTickEnabled(true);alive();c:SetVisibility(true,false);alive()
-        g.headParts,g.headBones,g.headRoute=1,count,'exact authored sta04 helmet; captured body pose'
+        if hands then
+            g.handsParts,g.handsBones=1,count
+            g.handsRoute=path==bareHands and 'bare hands fallback; captured body pose' or 'armor gloves; captured body pose'
+            return
+        end
+        if servo then g.servoParts=1;return end
+        g.headParts,g.headBones,g.headRoute=1,count,'armor helmet; captured body pose'
     end)
     if not ok then
         -- An optional asset/bone mismatch must not remove the qualified body.
@@ -779,8 +807,38 @@ local function createAuthoredHead(g,s,rows,poseClass)
         if component and g.components and not componentCurrent(g,component)then
             for i,row in ipairs(g.components)do if row==component then table.remove(g.components,i);break end end
         end
-        g.headRoute='authored helmet unavailable'
-        renderWarning(g,'authored head',why)
+        if not servo and not hands then g.headRoute='authored helmet unavailable'end
+        renderWarning(g,kind..' '..path:match('[^.]+$'),why)
+    end
+end
+local function createAuthoredHead(g,s,rows,poseClass)
+    g.headParts,g.headBones,g.headMs=0,0,0
+    g.headRoute=#rows~=1 and 'captured modular parts; no authored addition'or 'no qualified authored head'
+    local body=rows[1]
+    if #rows~=1 or not body.skinned then return end
+    local full=body.fullAssigned and g.bodyFullPath
+    if not full then
+        -- A single rendered torso (including STA-21) may already be colored.
+        local source=metadataPath(body.asset)
+        for candidate in pairs(authoredHeads)do
+            if assetPathMatches(source,candidate)then full=candidate;break end
+        end
+    end
+    local path=authoredHeads[full]
+    if not path then return end
+    local exo=exoParts[full]
+    g.headPath=path
+    g.handsPath=gloves[full]
+    local started=(M.clock or os.clock)()
+    attachPosePart(g,s,body,poseClass,path,false)
+    if g.headParts==0 and path~=closedHelmet then
+        g.headPath=closedHelmet
+        attachPosePart(g,s,body,poseClass,closedHelmet,false)
+    end
+    if exo then
+        g.servoParts=0
+        attachPosePart(g,s,body,poseClass,exo,true)
+        g.headRoute=g.headRoute..'; servo parts='..g.servoParts..'; servo asset='..exo
     end
     g.headMs=math.max(0,((M.clock or os.clock)()-started)*1000)
 end
@@ -870,7 +928,13 @@ function M.start(s,gameplay,now,log,collisionEnabled)
         local actorClass=klass('Actor',false,g)
         g.nativeClassAnchor=actorClass
         local rows,bones=snapshot(g)
-        configuredBody(g,s,rows)
+        -- Static accessories retain their materials and transforms in rows.
+        -- Only other skinned meshes can indicate a modular character pose.
+        local bodyRows={}
+        for _,row in ipairs(rows)do
+            if row.skinned then bodyRows[#bodyRows+1]=row end
+        end
+        configuredBody(g,s,bodyRows)
         local capsule
         if collisionEnabled~=nil then
             local got,value=pcall(captureCapsule,g,s)
@@ -958,8 +1022,22 @@ function M.start(s,gameplay,now,log,collisionEnabled)
             c:SetComponentTickEnabled(row.skinned)
             c:SetVisibility(true,false)
         end
-        createAuthoredHead(g,s,rows,poseClass)
-        createUnarmored(g,s,rows,poseClass)
+        createAuthoredHead(g,s,bodyRows,poseClass)
+        if g.handsPath then
+            g.handsParts,g.handsBones,g.handsRoute=0,0,'armor hands unavailable'
+            local preferred,lastAttempt=g.handsPath,nil
+            local fallback=mesh('characters/_han','SK_glo_gen_01_d')
+            for _,candidate in ipairs({preferred,fallback,bareHands})do
+                if candidate~=lastAttempt then
+                    lastAttempt=candidate
+                    g.handsPath=candidate
+                    attachPosePart(g,s,bodyRows[1],poseClass,candidate,false)
+                    if g.handsParts==1 then break end
+                end
+            end
+        else
+            createUnarmored(g,s,bodyRows,poseClass)
+        end
         if capsule then createCapsule(g,s,capsule)end
         assert(current(g,s)and carrierCurrent(g),'player snapshot cancelled during creation')
         g.gameplay=gameplay;g.poseStartTime=gameplay:GetTimeSeconds(s.pawn)

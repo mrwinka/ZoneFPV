@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "0.3.0-rc4",
+  "release": "0.3.0-rc4.1",
   "files": [
     {
       "path": "mod/LICENSE-MinHook.txt",
@@ -100,7 +100,7 @@
     },
     {
       "path": "mod/Scripts/drone_combat.lua",
-      "sha256": "170437ca38117ad07d5d8fed1cea443ff0ec1c98c2e125802d7205e96bbcfa1c"
+      "sha256": "6706db50ec7504a1df2c1369f9aa6853f6c2c61528a007eef762efca4d5475d2"
     },
     {
       "path": "mod/Scripts/drone_flashlight.lua",
@@ -188,7 +188,7 @@
     },
     {
       "path": "mod/Scripts/main.lua",
-      "sha256": "3e8d46142a3d935caa769acd2613effe105a2b86d24bcb8d3faec3b617d01bc1"
+      "sha256": "0d3a171e268973a0d8e9fc25b58c51ef8b44ff93dfdb015609a5f5ed41e7c244"
     },
     {
       "path": "mod/Scripts/native_bridge.lua",
@@ -216,7 +216,7 @@
     },
     {
       "path": "mod/Scripts/pda_menu.lua",
-      "sha256": "43f45d587eb1f158c0549f33a8ee6de70a02b171da3294e5e40cf2fb98b01db8"
+      "sha256": "31cd2027e13dad202d2157fe221a2891e4b3b14e91ca95e39fb2208bb7669786"
     },
     {
       "path": "mod/Scripts/pda_model.lua",
@@ -256,7 +256,7 @@
     },
     {
       "path": "mod/Scripts/player_double.lua",
-      "sha256": "9f394552ff076fa6b11ed992db9125fd146f10d5be9f51e3b41fd53c51d1c7e2"
+      "sha256": "d8dbf18fe542f91cbbcad314043865587d1d7dd8efea2cec9e5355814e7e8e56"
     },
     {
       "path": "mod/Scripts/player_guard.lua",
@@ -312,7 +312,7 @@
     },
     {
       "path": "mod/Scripts/teleport_guard.lua",
-      "sha256": "756a155d4ded8f8da23a36951c259c2ca5dd341d370eff8b9143036694f9d19f"
+      "sha256": "add8ad1e82141b4dd189d37a9f1cb392048dccd4bd7d2442597b2fc0aacea307"
     },
     {
       "path": "mod/Scripts/thermal_backend.lua",
@@ -360,7 +360,7 @@
     },
     {
       "path": "mod/Scripts/vision.lua",
-      "sha256": "ee2b24974d773b02afeef06f136dc06b2ecbb0219794c7db9ba23bfc75c16007"
+      "sha256": "93abe2789233deaccaa17d5f47aa72d95d30d527fdd43610c7f677e9d00260b7"
     },
     {
       "path": "mod/Scripts/vision_asset_specs.lua",

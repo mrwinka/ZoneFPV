@@ -39,7 +39,11 @@ local function fixture()
   end
   result.deferred=result.consumed<#candidates;return result
  end
- f.backend=module().new(f.dispatch,{cooperative=true,fieldOnly=true,eventDrivenFields=true,nativeCandidateQueue=true,clock=function()return f.clock end});f.active()
+ -- Stop at the capture boundary even when the normal pump coalesces
+ -- capture and assignment. Restore the normal budget before cleanup.
+ local backend=module();local limit=backend.MAX_PURE_PHASES
+ backend.MAX_PURE_PHASES=1
+ f.backend=backend.new(f.dispatch,{cooperative=true,fieldOnly=true,eventDrivenFields=true,nativeCandidateQueue=true,clock=function()return f.clock end});f.active()
  function f.tick()
   f.now=(f.now or 0)+1/30;local before=#f.events;local active=f.backend:status().state=='active';f.step(f.now)
   check(#f.events-before<=2,'global serial RPC cap');if active then check(#f.events-before<=1,'9ms active call defers next beyond4ms')end
@@ -58,6 +62,7 @@ local function fixture()
   if f.backend:status().logicalPhasePending then return false end
   for _,entry in ipairs(generation(f.backend).records)do if entry.captured and not entry.lease and not entry.closed then f.victim=entry;return true end end
  end,90),'positive4-prefix must expose a safe captured/no-lease boundary')
+ backend.MAX_PURE_PHASES=limit
  for _,row in ipairs(f.rows)do if row.mesh==f.victim.record.mesh then f.victimSource=row end end
  check(f.victimSource);f.victimToken=f.victim.record.ownership.nativeToken
  function f.retireVictim()check(f.backend:retireComponent(f.discovery(f.victimSource),'streamed after capture before lease'))end
