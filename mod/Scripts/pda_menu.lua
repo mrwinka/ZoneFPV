@@ -503,6 +503,7 @@ function M.new(opts)
         self.osdCoordinateCaptions,self.osdCoordinateTexts,self.osdCoordinateDraft,self.osdCoordinateID=nil,nil,nil,nil
         self.sidebarBackground,self.sidebarDivider=nil,nil
         self.scroll,self.rowList,self.scrolledSection=nil,nil,nil
+        self.wheelBox,self.wheelBridge,self.wheelState=nil,nil,nil
         self.rowTopSpacer,self.rowBottomSpacer,self.rowWindowStart,self.rowScrollOffset=nil,nil,nil,nil
         self.rowHeightState=nil
         self.theme,self.previousIndex,self.viewBindings,self.surfaceFrame=nil,nil,nil,nil
@@ -737,6 +738,7 @@ function M.new(opts)
         return false
     end
     local function show(value,nativeSelection)
+        self.wheelState=nil
         local fresh=contextSnapshot(self.pc)
         if not fresh or not self.ownerContext or fresh.key~=self.ownerContext.key then abandon('PDA player context changed before selection');return end
         if blockedByNativeBook()then return end
@@ -2213,7 +2215,7 @@ function M.new(opts)
             local function sequence(value)
                 return type(value)=='number'and value>=0 and value<math.huge and value%1==0
             end
-            local pointer={}
+            local pointer={wheel=keys.wheel,writerSeq=keys.writerSeq}
             if type(keys.mouse)=='boolean'and sequence(keys.mouseSeq)then pointer.mouse=keys.mouse;pointer.mouseSeq=keys.mouseSeq end
             if type(detail)=='table'and detail.reason=='current'and sequence(detail.sourceSequence)
                 and type(detail.leaseUntil)=='number'and detail.leaseUntil==detail.leaseUntil
@@ -2234,6 +2236,47 @@ function M.new(opts)
         -- A key held while returning from another window must not move a tab.
         self.navigationKeys={Q=true,E=true}
         return false
+    end
+    function self:wheelScroll(sample,blocked,now)
+        local prev=self.wheelState
+        self.wheelState=nil
+        local bridged=self.active and sample and type(sample.wheel)=='number' and sample.writerSeq~=nil or false
+        if self.wheelBridge~=bridged or self.wheelBox~=self.scroll then
+            -- Do not apply a second native step when Slate also receives the physical wheel.
+            self.wheelBridge,self.wheelBox=bridged,self.scroll
+            call(self.scroll,'SetWheelScrollMultiplier',bridged and 0 or 1)
+            call(self.osdItemScroll,'SetWheelScrollMultiplier',bridged and 0 or 1)
+        end
+        if not bridged then return end
+        local section=selectedSection()
+        local box=self.scroll
+        local library=false
+        if section.id==3 and visible(self.osdItemScroll) then
+            library=call(self.osdItemScroll,'IsHovered')
+            if not library and prev and prev.n~=sample.wheel then
+                for _,b in ipairs(self.osdItemButtons or {})do
+                    if visible(b.root) and call(b.root,'IsHovered') then library=true;break end
+                end
+            end
+            if library then box=self.osdItemScroll end
+        end
+        if blocked or self.previewDrag or sample.mouse or not visible(box) then return end
+        self.wheelState={n=sample.wheel,seq=sample.writerSeq,id=section.id,time=now}
+        if not prev or prev.id~=section.id or sample.writerSeq<=prev.seq or now-prev.time>.25 then return end
+        local delta=sample.wheel-prev.n
+        if delta==0 then return end
+        local hover=library or call(box,'IsHovered')
+        if not hover and box==self.scroll then
+            for _,r in ipairs(rowsFor(section))do
+                if visible(r.root) and call(r.root,'IsHovered') then hover=true;break end
+            end
+        end
+        if not hover then return end
+        local offset=call(box,'GetScrollOffset')or 0
+        local limit=call(box,'GetScrollOffsetOfEnd')
+        local goal=math.max(0,offset+math.max(-10,math.min(10,delta))*(box==self.osdItemScroll and 48 or 72))
+        if type(limit)=='number' and limit>=0 then goal=math.min(goal,limit)end
+        if goal~=offset then call(box,'SetScrollOffset',goal);self.nextRefresh=0 end
     end
     local function pointerContinuity(sample,now)
         local drag=self.previewDrag
@@ -2379,6 +2422,7 @@ function M.new(opts)
             end
         end
         pointerContinuity(navigationState,now)
+        self:wheelScroll(navigationState,captureActive or self.previewDrag~=nil,now)
         local pointerSuspended=self.previewDrag and self.previewDrag.suspended
         if self.active and not pointerSuspended and selectedSection().id==3 and self.osdCoordinateTexts then
             for _,entry in ipairs({{'x',self.osdX},{'y',self.osdY}})do

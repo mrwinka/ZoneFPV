@@ -783,6 +783,24 @@ local function chooseSection(group,section)
     menu.sidebar[group].action();menu.sectionTabs[section].action()
     assert(menu.page==group and menu.section==section)
 end
+do
+    local box=menu.scroll
+    box.hovered=true
+    function box:GetScrollOffsetOfEnd()return 100 end
+    local function step(seq,wheel,time,blocked)
+        menu:wheelScroll({writerSeq=seq,wheel=wheel},blocked,time)
+        return box:GetScrollOffset()
+    end
+    assert(step(1,42,200)==0 and step(2,43,200.01)==72)
+    assert(step(2,43,200.02)==72 and step(3,46,200.03)==100)
+    assert(step(4,45,200.04)==28 and step(5,42,200.05)==0)
+    box.hovered=false
+    assert(step(6,43,200.06)==0)
+    box.hovered=true
+    assert(step(7,44,200.07,true)==0 and step(8,46,200.08)==0)
+    assert(step(9,47,201)==0 and step(1,100,201.01)==0)
+    box.hovered=false;box.GetScrollOffsetOfEnd=nil;menu.wheelState=nil
+end
 local slidersCreated=created
 local speedRow=menu.rowWidgets[3]
 assert(speedRow.slider:GetVisibility()==0 and speedRow.minus.widget:GetVisibility()==1
@@ -1071,6 +1089,15 @@ pc.keys={PageUp=true};menu:update(222.44,pc)
 assert(menu.row==8 and menu.scroll.scrolledWidget==menu.rowWidgets[8].root)
 -- Complete OSD controls, item positions and independent styles are local.
 chooseSection(2,2);assert(contexts[#contexts][2]==3 and menu.preview:GetVisibility()==4)
+do
+ local lib=menu.osdItemScroll
+ lib.hovered=true;lib:SetScrollOffset(0)
+ local start=menu.scroll:GetScrollOffset()
+ menu:wheelScroll({writerSeq=10,wheel=2},false,220)
+ menu:wheelScroll({writerSeq=11,wheel=3},false,220.01)
+ assert(lib:GetScrollOffset()==48 and menu.scroll:GetScrollOffset()==start)
+ lib.hovered=false;lib:SetScrollOffset(0);menu.wheelState=nil
+end
 assert(menu.osdItemTitle.lastText=='ЭЛЕМЕНТЫ OSD'and #menu.osdItemButtons==15
  and menu.osdItemScroll.orientation==1 and menu.osdItemScroll.consumeWheel==1,'All indicators have a native vertical scrollable selector')
 assert(menu.osdColorButtons and #menu.osdColorButtons==12 and menu.osdSizeInput==nil and #menu.osdFonts==8,

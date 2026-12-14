@@ -367,7 +367,15 @@ local function executeCommand(command)
     local distance=command:match('^FPVDistance ([0-6])$')
     if distance then
         distance=tonumber(distance)
-        if not worldDistance.save(root,distance) then return false end
+        local ok,saved=pcall(worldDistance.save,root,distance)
+        if not ok or not saved then log('FPV distance: unable to save selection');return false end
+        if session and distance~=distanceSelection then
+            -- Collapse rapid upward wheel/slider changes without delaying a reduction.
+            local applied=session.distanceAppliedRequest or distanceSelection
+            session.distanceAppliedRequest=math.min(applied,distance)
+            session.distanceSettle=distance>applied and os.clock()+.35 or nil
+            log('FPV distance: request '..distanceSelection..' -> '..distance)
+        end
         distanceSelection=distance;return true
     end
     local mode=command:match('^FPVMode (%w+)$')
@@ -735,10 +743,12 @@ exit=function(reason)
             else s.freezeOwned=false;s.freezePrepared=false end
         end)
     end
+    restore('return snapshot',function() teleportGuard.prepareReturn(s) end)
     if s.npcAnchor and valid(s.pawn) then
         restore('NPC anchor',function() npcAnchor.restore(s) end)
     end
     restore('drone combat proxy',function() droneCombat.restore(s) end)
+    restore('return position',function() teleportGuard.checkReturn(s,current,clock(),droneCollision.teleport,log) end)
     restore('teleport trigger overlaps',function() teleportGuard.restore(s) end)
     restore('sensor vision',function()
         local started=clock()
@@ -1412,6 +1422,7 @@ local function update()
     sensorFrame=sensorFrame+1
     local tickNow=clock()
     local current=contextBarrier(tickNow)
+    if not session and teleportGuard.watching() then teleportGuard.recover(current,tickNow,droneCollision.teleport,log) end
     if not current then return end
     if session and session.radio and session.radio.model and not session.radio.model:current(session,session.experimentEpoch)then
         abandonContext('experimental session epoch retired',current);return
@@ -1445,12 +1456,27 @@ local function update()
         local updating=session
         local function currentFlight()return session==updating and ownerEpoch.current==current end
         local sample=resourceGuard.sample
-        local _,distanceReason=worldDistance.update(updating,system,distanceSelection,log,tickNow,resourceGuard.streamingLimited~=false,sample,resourceGuard.level>=2,currentFlight)
-        if session~=updating or distanceReason=='owner_retired'then return end
+        local selected=distanceSelection
+        if updating.distanceSettle and tickNow<updating.distanceSettle then
+            selected=updating.distanceAppliedRequest
+        else
+            updating.distanceAppliedRequest=selected;updating.distanceSettle=nil
+        end
+        local ok,result,distanceReason=pcall(worldDistance.update,updating,system,selected,log,tickNow,resourceGuard.streamingLimited~=false,sample,resourceGuard.level>=2,currentFlight)
+        if not currentFlight()or distanceReason=='owner_retired'then return end
+        if not ok then
+            -- A transient streaming exception must not tear down the camera.
+            -- Leave hard pressure and repeated failures to normal emergency recovery.
+            updating.distanceFailures=(updating.distanceFailures or 0)+1
+            log('FPV distance: update failed at index '..selected..': '..tostring(result))
+            if resourceGuard.level>=2 or updating.distanceFailures>=3 then error(result,0)end
+        else
+            updating.distanceFailures=nil
+        end
         markStage('aerial landscape')
-        local admit=resourceGuard.level<2 and sample and sample.known==true
+        local admit=ok and resourceGuard.level<2 and sample and sample.known==true
             and type(sample.ram)=='number'and sample.ram>=256 and type(sample.commit)=='number'and sample.commit>=512
-        aerialLandscape.update(updating,system,current.world,tickNow,admit,currentFlight,log,distanceSelection)
+        aerialLandscape.update(updating,system,current.world,tickNow,admit,currentFlight,log,selected)
         if not currentFlight()then return end
     end
     worldDistance.publishFeedback(root,session,distanceSelection,tickNow)
@@ -1717,8 +1743,8 @@ local function update()
         flight.advance(s.flight,u,cfg,dt,collide,attitudeClearance)
     end
     markStage('post-movement hazards and combat')
-    if s.pendingDetonation then
-        local position=s.pendingDetonation;s.pendingDetonation=nil
+    local function finishKamikaze(position)
+        s.pendingDetonation=nil
         -- The hidden player can still be the drone's NPC target. Return it
         -- before the engine collects nearby actors, keeping the flight guards
         -- until normal exit. Never resolve an impact at a failed proxy return.
@@ -1737,8 +1763,8 @@ local function update()
         end
         local fired,code=droneWeapons.detonate(s,position,gameplay,log)
         exit(fired and 'kamikaze impact' or ('kamikaze payload unavailable: '..tostring(code)))
-        return
     end
+    if s.pendingDetonation then return finishKamikaze(s.pendingDetonation) end
     if s.battery and s.battery.enabled and s.battery.depleted then
         if not s.batteryReported then log('Battery depleted: motors stopped; returning control after emergency fall');s.batteryReported=true end
         if s.battery.emptySeconds>=3 then exit('battery depleted');return end
@@ -1757,7 +1783,12 @@ local function update()
     sources.anomaly=readings.anomalyInterference or 0
     s.noiseStyle=anomalyNoise.style(experiments.style,anomalyStyle,experiments.anomalyInterference and sources.anomaly>0)
     -- Check boundary crossings in this frame as well, without advancing the fall timer twice.
-    if s.combat and s.combat.broken then radioLink.lose(s,'destroyed') end
+    if s.combat and s.combat.broken then
+        if weaponSettings.hasKamikaze(s.weaponMode) and s.weapons and not s.weapons.attempted then
+            return finishKamikaze(vec(s.flight.p))
+        end
+        radioLink.lose(s,'destroyed')
+    end
     radio=radioLink.update(s,radioSettings,0,sources)
     if not radio then abandonContext('experimental link epoch retired',current);return end
     if radio.lost and not wasLost then
@@ -1868,7 +1899,7 @@ local function pump()
     schedulerGap.previous=dispatched
     if not session and not request and not pendingEntry and next(legacyActions)==nil then
         local now=clock();if now<nextIdleUpdate then return false end
-        nextIdleUpdate=now+((visualGuard.recoveryActive()or (pdaOpen and pda.active))and .01 or .05)
+        nextIdleUpdate=now+((teleportGuard.watching()or visualGuard.recoveryActive()or (pdaOpen and pda.active))and .01 or .05)
     end
     stage='game thread'
         local started=clock()

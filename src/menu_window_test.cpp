@@ -420,6 +420,19 @@ void checkWorkerMenuDispatch(){
 void checkModalFocusRecovery(){
     const auto foreground=GetForegroundWindow();
     weatherMenu::initialPosition={-20000,-20000};weatherMenu::show(false);
+    {
+        const auto dialog=weatherMenu::window.load();
+        const int original=weatherMenu::currentPage;
+        weatherMenu::selectPage(0);
+        MSG msg{};msg.message=WM_MOUSEWHEEL;msg.wParam=MAKEWPARAM(0,-60);
+        weatherMenu::routeMenuWheel(dialog,dialog,msg);assert(weatherMenu::currentPage==0);
+        weatherMenu::routeMenuWheel(dialog,dialog,msg);assert(weatherMenu::currentPage==12);
+        msg.wParam=MAKEWPARAM(0,120);
+        weatherMenu::routeMenuWheel(dialog,dialog,msg);assert(weatherMenu::currentPage==0);
+        weatherMenu::routeMenuWheel(dialog,dialog,msg);assert(weatherMenu::currentPage==0);
+        weatherMenu::selectPage(original);
+        std::cout<<"PASS menu wheel: high resolution, section order and boundary\n";
+    }
     const auto menu=weatherMenu::window.load();
     // Actual offscreen Win32 windows supply visibility/ownership to the same
     // recovery selector used by production. Never activate a fixture over the

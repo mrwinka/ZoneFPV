@@ -189,12 +189,16 @@ int wmain(int argc,wchar_t** argv){
         // Build controls while hidden, before an action stream can arm a
         // flight. First F6 must not pay synchronous cold UI construction.
         weatherMenu::create();
+        if(const HWND target=weatherMenu::window.load()){
+            RAWINPUTDEVICE mouseDevice{1,2,RIDEV_INPUTSINK,target};
+            navigationKeys::wheelReady=RegisterRawInputDevices(&mouseDevice,1,sizeof(mouseDevice))!=FALSE;
+        }
         if(!actionPump.start())std::cerr<<"Action UI timer unavailable; using outer-loop publication.\n";
         if(settings)weatherMenu::show();
         while(!menuStop){
             const auto foreground=GetForegroundWindow();
             const bool focus=gameFocused(foreground);
-            const bool published=navigationKeys::publish(root,keys,focus&&!weatherMenu::visible(),(GetAsyncKeyState('Q')&0x8000)!=0,(GetAsyncKeyState('E')&0x8000)!=0,(GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0);
+            const bool published=navigationKeys::publish(root,keys,focus&&!weatherMenu::visible(),(GetAsyncKeyState('Q')&0x8000)!=0,(GetAsyncKeyState('E')&0x8000)!=0,(GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0,navigationKeys::wheelReady?&navigationKeys::wheel:nullptr);
             if(!published&&!publicationFailed)std::cerr<<"Cannot publish PDA keyboard state.\n";
             publicationFailed=!published;
             // Capture and runtime actions share a coherent input sample. UI

@@ -120,3 +120,12 @@ do
     keys(provider,false,false,1000000000000000,1000000000000000)
 end
 print('PASS PDA navigation snapshots: independent keyboard keys, atomic framing, focus, epoch freshness, sequence lease, rapid taps and writer restart')
+do
+ local now=1700000000
+ local data="3 7 1700000000000 1 0 1 1 5 0 8 3 6 7"
+ local read=M.new(function()return data end,function()return 1 end,function()return now end)
+ local x=read();assert(x and x.wheel==3 and x.writerSeq==7 and x.e and x.mouseSeq==8 and not x.mouse)
+ data="3 8 1700000000000 1 0 1 1 5 0 8 7 6 8"
+ assert(read().wheel==-1)
+ data=data:sub(1,-2).."9";assert(not read())
+end

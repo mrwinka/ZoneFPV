@@ -1115,13 +1115,46 @@ inline bool recoverModalFocus(HWND foregroundGame){
     if(!activateWindow(target,target==window.load()?navigation[currentGroup]:nullptr,foregroundGame))return false;
     showMenuCursor();return true;
 }
+inline void routeMenuWheel(HWND dialogRoot,HWND target,const MSG& message){
+    wchar_t cls[64]={};GetClassNameW(target,cls,64);
+    // Lists, drop-downs and trackbars follow the pointer, never stale keyboard focus.
+    if(!_wcsicmp(cls,L"ListBox")||!_wcsicmp(cls,L"ComboBox")||!_wcsicmp(cls,TRACKBAR_CLASSW)){
+        if(IsWindowEnabled(target))SendMessageW(target,WM_MOUSEWHEEL,message.wParam,message.lParam);
+    }else if(dialogRoot==window.load()&&(target==dialogRoot||!_wcsicmp(cls,L"Static"))){
+        static int carry=0;
+        carry+=GET_WHEEL_DELTA_WPARAM(message.wParam);
+        const int steps=carry/WHEEL_DELTA;carry%=WHEEL_DELTA;
+        if(steps){
+            int pages[15]={},count=0,at=0;
+            for(const auto& group:groupSections)for(int page:group)if(page>=0){
+                if(page==currentPage)at=count;
+                pages[count++]=page;
+            }
+            const int next=std::clamp(at-steps,0,count-1);
+            if(next!=at)selectPage(pages[next]);
+        }
+    }
+}
 inline void pump(bool gameFocus,const action_bindings::Sample* supplied=nullptr,HWND foregroundGame=nullptr){
     currentInput=supplied;
     if(gameFocus&&foregroundGame)gameWindow=foregroundGame;
     if(window&&IsWindowVisible(window)&&GetTickCount64()>=nextDeviceRefresh){nextDeviceRefresh=GetTickCount64()+1000;refreshDevices();}
     const bool eligible=gameFocus||focused();
     osd::pump(eligible?gameWindow:nullptr,focused()?(osd::focused()?osd::editor.load():window.load()):nullptr);
+    if(!gameFocus||visible())navigationKeys::wheel.remainder=0;
     MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){
+        if(message.message==WM_INPUT&&message.hwnd==window.load()){
+            if(gameFocus&&!visible()&&navigationKeys::wheelReady)navigationKeys::readWheel(message.lParam);
+            DispatchMessageW(&message);continue;
+        }
+        if(message.message==WM_MOUSEWHEEL&&focused()&&!capturing()&&!GetCapture()){
+            const HWND dialogRoot=osd::focused()?osd::editor.load():window.load();
+            HWND target=WindowFromPoint(message.pt);
+            if(target&&dialogRoot&&GetAncestor(target,GA_ROOT)==dialogRoot){
+                routeMenuWheel(dialogRoot,target,message);
+                continue;
+            }
+        }
         if(capturing()&&message.message>=WM_KEYFIRST&&message.message<=WM_KEYLAST)continue;
         HWND dialog=osd::focused()?osd::editor.load():window.load();
         if(!dialog||!IsDialogMessageW(dialog,&message)){TranslateMessage(&message);DispatchMessageW(&message);}

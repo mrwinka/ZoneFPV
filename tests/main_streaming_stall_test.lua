@@ -23,13 +23,18 @@ ZONEFPV_LIFECYCLE_FIXTURE_ONLY=true
 local F=rawDofile('tests/lifecycle_test.lua')
 ZONEFPV_LIFECYCLE_FIXTURE_ONLY=nil
 local mainLoads=0
+local distanceProbe
+mainSource=mainSource:gsub("local environment=dofile", "worldDistance.testCommand=executeCommand;local environment=dofile",1)
+
 dofile=function(path)
  if path=='mod/Scripts/main.lua'then
   mainLoads=mainLoads+1
   -- Preserve main's source-relative imports for the installed snapshot too.
   return assert(load(mainSource,'@mod/Scripts/main.lua','t',_G))()
  end
- return rawDofile(path)
+ local module=rawDofile(path)
+ if path:match('/world_distance%.lua$') then distanceProbe=module end
+ return module
 end
 local function packet(sequence,connected,active)
  local roll,pitch,throttle,yaw=32767,32767,0,32767
@@ -91,6 +96,30 @@ local function hitches(freeze)
  rawPrint('PASS '..(freeze and'frozen-world real-clock'or'normal-world')..' repeated2.5s fresh-input hitches retain FPV, discard motion/battery/collision catch-up and resume next tick')
 end
 local ok,why=xpcall(function()
+ local flight=start()
+ local original=distanceProbe.update
+ local saved=distanceProbe.save
+ distanceProbe.save=function()return true end
+ local seen={}
+ distanceProbe.update=function(s,system,v,...)seen[#seen+1]=v;return original(s,system,v,...)end
+ local function selectDistance(index,sequence,delay)
+  assert(distanceProbe.testCommand('FPVDistance '..index))
+  F.input(packet(sequence,true,true));F.advance(delay)
+ end
+ selectDistance(0,2,.02);selectDistance(3,3,.04);selectDistance(6,4,.03)
+ assert(seen[1]==0 and seen[2]==0 and seen[3]==0)
+ F.input(packet(5,true,true));F.advance(.4);assert(seen[4]==6)
+ selectDistance(1,6,.02);assert(seen[5]==1)
+ distanceProbe.save=saved
+ rawPrint('PASS rapid upward changes merged, reduction immediate')
+ distanceProbe.update=function()error('transient streaming fault')end
+ F.input(packet(7,true,true));F.advance(.02)
+ assert(F.state().destroyed==0 and flight.distanceFailures==1)
+ distanceProbe.update=original
+ F.input(packet(8,true,true));F.advance(.02)
+ assert(F.state().destroyed==0 and not flight.distanceFailures)
+ close()
+ groups=groups+1;rawPrint('PASS transient distance failure retains camera and retries successfully')
  hitches(false);hitches(true)
  start();F.advance(2.5);F.restored()
  assert(F.state().destroyed==1,'unchanged sequence must still expire during a long hitch')
@@ -102,7 +131,7 @@ local ok,why=xpcall(function()
  local state=F.state()
  assert(state.destroyed==0 and not state.camera.invalid,'owner turnover must not destroy through retired camera bindings')
  groups=groups+1;rawPrint('PASS owner turnover still abandons old camera without native teardown through retired handles')
- assert(mainLoads==5,'every case must load the selected actual main source')
+ assert(mainLoads==6,'every case must load the selected actual main source')
 end,debug.traceback)
 F.cleanup();io.open=rawOpen;dofile=rawDofile;print=rawPrint
 if not ok then error(why,0)end

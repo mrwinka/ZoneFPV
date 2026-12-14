@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "0.3.0-rc4.1",
+  "release": "0.3.0-rc4.2",
   "files": [
     {
       "path": "mod/LICENSE-MinHook.txt",
@@ -188,7 +188,7 @@
     },
     {
       "path": "mod/Scripts/main.lua",
-      "sha256": "0d3a171e268973a0d8e9fc25b58c51ef8b44ff93dfdb015609a5f5ed41e7c244"
+      "sha256": "6fedea3d7bec33f0a89fbb6f27bc68f17df18bb82194ae1390dde39d53463c7e"
     },
     {
       "path": "mod/Scripts/native_bridge.lua",
@@ -216,7 +216,7 @@
     },
     {
       "path": "mod/Scripts/pda_menu.lua",
-      "sha256": "31cd2027e13dad202d2157fe221a2891e4b3b14e91ca95e39fb2208bb7669786"
+      "sha256": "21583dfa6653e0b88613fa3aeb643dd0e48ce8323034ea536a00d604eeeff334"
     },
     {
       "path": "mod/Scripts/pda_model.lua",
@@ -224,7 +224,7 @@
     },
     {
       "path": "mod/Scripts/pda_navigation_keys.lua",
-      "sha256": "b485f118b98d10859271c60a2ffcde8717450ed2840a0f81498195b2541553df"
+      "sha256": "90cc355438b329ea7f7365677e2c1b63c0151d70500795f14de35fcf665571a8"
     },
     {
       "path": "mod/Scripts/pda_osd.lua",
@@ -312,7 +312,7 @@
     },
     {
       "path": "mod/Scripts/teleport_guard.lua",
-      "sha256": "add8ad1e82141b4dd189d37a9f1cb392048dccd4bd7d2442597b2fc0aacea307"
+      "sha256": "44f80002faa0b9ec1eb976d3ac9c2ba6da6edff124a61ec9911a3f759f67fe1c"
     },
     {
       "path": "mod/Scripts/thermal_backend.lua",
@@ -416,11 +416,11 @@
     },
     {
       "path": "mod/ZoneFPVInput.exe",
-      "sha256": "a8ef80068e55e50cc0a163843ec042e70f3709a38479c89ad2ad4c228b0294d2"
+      "sha256": "253fdca84f584444cf0c10be69f9b37d87bc3da0a295ee15f7236093ea5e0504"
     },
     {
       "path": "mod/ZoneFPVNative.dll",
-      "sha256": "b7618bd04f7efe5075a3c7e730eed1ed488d3926c7a68fa72459f788cf0ce1de"
+      "sha256": "f24281bc70685457c44ffc0b008d0fe9b1b70c26551fa48888597cfc6b84115b"
     },
     {
       "path": "mod/ZoneFPVSensory.dll",

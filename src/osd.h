@@ -189,12 +189,12 @@ inline int resizeItemSize(int initial,POINT start,POINT current,RECT box){
     const double ratio=1+2*((current.x-start.x)*w+(current.y-start.y)*h)/(w*w+h*h);
     return std::clamp(static_cast<int>(std::lround(initial*ratio)),14,72);
 }
-inline const wchar_t* names[]={L"Speed / km/h",L"Altitude / m (home)",L"Home distance / m",L"Artificial horizon",L"Crosshair",L"Flight timer",L"Heading / degrees",L"Home direction",L"Throttle / %",L"Vertical speed / m/s",L"RSSI / % (simulated)",L"Здоровье дрона / %",L"Детектор артефактов",L"Запас гранат",L"Батарея дрона"};
+inline const wchar_t* names[]={L"Speed / km/h",L"Altitude / m (home)",L"Home distance / m",L"Artificial horizon",L"Crosshair",L"Flight timer",L"Heading / degrees",L"Home direction",L"Throttle / %",L"Vertical speed / m/s",L"RSSI / % (симуляция)",L"Здоровье дрона / %",L"Детектор артефактов",L"Запас гранат",L"Батарея дрона"};
 static_assert(std::size(names)==itemCount);
 inline COLORREF colors[]={RGB(255,255,255),RGB(80,255,110),RGB(255,220,60),RGB(60,225,255),RGB(255,110,110),
     RGB(255,155,45),RGB(95,150,255),RGB(180,125,255),RGB(255,125,215),RGB(50,220,185),RGB(190,255,70),RGB(185,195,205)};
 inline constexpr int colorCount=static_cast<int>(std::size(colors));
-inline const wchar_t* colorNames[]={L"White",L"Green",L"Yellow",L"Cyan",L"Red",L"Orange",L"Blue",L"Violet",L"Pink",L"Teal",L"Lime",L"Grey"};
+inline const wchar_t* colorNames[]={L"White",L"Green",L"Yellow",L"Cyan",L"Red",L"Оранжевый",L"Синий",L"Фиолетовый",L"Розовый",L"Бирюзовый",L"Лаймовый",L"Серый"};
 static_assert(std::size(colorNames)==std::size(colors));
 inline RECT bounds[itemCount]{};
 inline int fontChoice=0;

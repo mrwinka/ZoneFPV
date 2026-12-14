@@ -78,6 +78,11 @@ bool pdaGameProfileBytes(const unsigned char* image) {
         bytesMatch(image,pdaThunkRvas[3],pdaMouseThunkBytes,sizeof(pdaMouseThunkBytes)) &&
         bytesMatch(image,0x26ec732,pdaGeometryCopyBytes,sizeof(pdaGeometryCopyBytes));
 }
+// UE4SS Shipping 1ba38db4. Same exported ABI, different static data displacement.
+constexpr unsigned char pdaRuntimeOctoberBytes[]={
+    0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x57,0x48,0x83,0xec,0x40,
+    0x49,0x8b,0xf8,0x48,0x8b,0xf2,0x48,0x8b,0xd9,0x44,0x8b,0x0d,0x35,0xb0,0xf6,0x00,0x65};
+static_assert(sizeof(pdaRuntimeOctoberBytes)==sizeof(pdaRuntimeProcessEventBytes));
 bool pdaRuntimeProfile(HMODULE runtime,PdaProcessEvent& processEvent) {
     if (!runtime) return false;
     const auto image=reinterpret_cast<const unsigned char*>(runtime);
@@ -85,11 +90,13 @@ bool pdaRuntimeProfile(HMODULE runtime,PdaProcessEvent& processEvent) {
         const auto dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
         if (dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<=0 || dos->e_lfanew>4096) return false;
         const auto nt=reinterpret_cast<const IMAGE_NT_HEADERS64*>(image+dos->e_lfanew);
-        if (nt->Signature!=IMAGE_NT_SIGNATURE || nt->FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64 ||
-            nt->FileHeader.TimeDateStamp!=0x6a880a94 || nt->OptionalHeader.SizeOfImage!=0xfca000) return false;
+        if (nt->Signature!=IMAGE_NT_SIGNATURE || nt->FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64) return false;
+        const bool october=nt->FileHeader.TimeDateStamp==0x6acf3f1e && nt->OptionalHeader.SizeOfImage==0x13c0000;
+        if (!october && (nt->FileHeader.TimeDateStamp!=0x6a880a94 || nt->OptionalHeader.SizeOfImage!=0xfca000)) return false;
+        const auto expected=image+(october ? 0x3eb0f0 : pdaRuntimeProcessEventRva);
         const auto exported=GetProcAddress(runtime,pdaProcessEventExport);
-        if (reinterpret_cast<const unsigned char*>(exported)!=image+pdaRuntimeProcessEventRva ||
-            std::memcmp(image+pdaRuntimeProcessEventRva,pdaRuntimeProcessEventBytes,sizeof(pdaRuntimeProcessEventBytes))) return false;
+        if (reinterpret_cast<const unsigned char*>(exported)!=expected ||
+            std::memcmp(expected,october ? pdaRuntimeOctoberBytes : pdaRuntimeProcessEventBytes,sizeof(pdaRuntimeProcessEventBytes))) return false;
         processEvent=reinterpret_cast<PdaProcessEvent>(exported);return true;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
 }
