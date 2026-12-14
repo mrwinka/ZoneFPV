@@ -1,93 +1,97 @@
 # ZoneFPV
 
-Fly an FPV drone with a USB transmitter or gamepad. Explore the Zone, scan nearby targets, collect artifacts and choose equipment for reconnaissance or combat.
+Управляйте FPV-дроном в S.T.A.L.K.E.R. 2 с USB-передатчика или геймпада. Исследуйте Зону с воздуха, сканируйте окрестности и собирайте артефакты. Подберите готовую сборку или настройте дрон под свой стиль полёта.
 
-**Current version: 0.3.0 RC4 — prerelease / release candidate.** Download the attached **`ZoneFPV-0.3.0-RC4-smooth-flight.zip`** from [the RC4 release](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4). The automatic Source code archives are intended for development. Earlier releases remain in the release history.
+**0.3.0 RC 4.2** · Релиз-кандидат для Windows x64
 
-[Русский](README_RU.md) · [Downloads](https://github.com/mrwinka/ZoneFPV/releases) · [RC4 changes](#rc4-highlights) · [Installation](#requirements-and-installation) · [Limits and support](#limits-and-support)
+[Скачать ZoneFPV-0.3.0-RC4.2.zip](https://github.com/mrwinka/ZoneFPV/releases/download/v0.3.0-rc4.2/ZoneFPV-0.3.0-RC4.2.zip) · [Nexus Mods](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799?tab=files) · [История версий](https://github.com/mrwinka/ZoneFPV/releases)
 
-## RC4 highlights
+[Что нового](#changes) · [Установка](#install) · [Возможности](#features) · [Ограничения и поддержка](#support) · [Сборка из исходников](#build)
 
-- Smoother camera motion between physics steps. Removed a repeated search for unused radiation materials that caused periodic stutters.
-- Improved distant terrain around the Cordon and the Chornobyl plant. Detailed geometry depends on streaming capacity.
-- F6 and the PDA now have separate durability settings for radiation effects with Geiger audio and radiation damage to the drone. Both default to off. Damage requires drone durability.
-- Flight starts while thermal vision initializes. Switching palettes reuses the camera material. Rain effects recover after weather changes.
+<a id="changes"></a>
+## Что нового в 0.3.0 RC 4.2
 
-Short pauses can still occur when entering or leaving FPV.
+- **Возврат из FPV.** Улучшена проверка поверхности под персонажем при выходе из режима дрона. Это снижает риск провалиться под землю.
+- **Дальность прорисовки.** Улучшена обработка изменений дальности во время полёта. Если памяти недостаточно, фактическая дальность по-прежнему может быть ниже выбранной.
+- **Прокрутка колёсиком.** В КПК и меню F6 теперь можно прокручивать длинные списки и панели с настройками.
+- **Уничтожение дрона.** Исправлен случай, когда в режиме камикадзе или комбинированном режиме дрон исчезал без взрыва при потере последней единицы прочности, например от радиации.
+- **Редактор OSD.** Названия всех 12 цветов и пояснение к RSSI переведены на все пять языков интерфейса.
 
-## Features
+### Из предыдущих обновлений RC 4 и RC 4.1
 
-- **Flight:** Acro, self-levelling Angle and reversible-thrust 3D; adjustable speed and camera tilt, collision response and drone audio.
-- **Drone builds and physics:** optional build dynamics account for the mass, dimensions and placement of the body, battery and camera when calculating centre of mass and rotational inertia. Configure motor response, torque limits, propeller size, drag, friction and impact response.
-- **Build profiles:** ready configurations for a **3-inch cinewhoop — 350 g, 4S 850 mAh**, **5-inch freestyle — 650 g, 6S 1500 mAh**, and **7-inch long-range drone — 920 g, 6S 3000 mAh**. Create, save, import and export a complete custom build. Switching presets preserves your custom profile. These are illustrative in-game configurations.
-- **Rate tuning:** **Legacy, Actual and Betaflight** models with separate roll, pitch and yaw settings, expo, limits and a response-curve graph. Import/export ZoneFPV rates or import one supported Betaflight CLI rate profile independently of the rest of the build.
-- **OSD Studio:** a searchable, grouped library of **15 indicators**, a central preview and a property inspector. Select, move and resize elements; adjust visibility, fonts, colours and crosshairs. **Four layout slots** include free-flight, reconnaissance and minimal presets plus a custom slot. Layouts support import/export.
-- **PDA and F6 settings:** the settings menu is available through **F6** and **PDA → ZoneFPV**, with shared preferences. The five main groups are Flight, Image, Equipment, World and signal, and Settings. Device selection, calibration and button assignments open directly inside the PDA. RC3 updates the PDA integration.
-- **Controllers and assignments:** USB Joystick transmitters and gamepads exposed through **DirectInput, XInput or WinMM**, controller profiles and four-axis calibration. Assign keyboard keys, mouse buttons, controller buttons or radio channels (**CH**), with **Toggle/Hold** behaviour.
-- **Combat drones:** unarmed, kamikaze, grenade-drop or combined **grenade drop + kamikaze**. Configure the impact-speed threshold and explosion power. Drop activated **RGD-5 or F-1** grenades with **1–20 or unlimited charges**; holding the action repeats the drop at intervals, and remaining ammunition is shown in flight.
-- **Vision:** **Night Vision** and thermal palettes including **White Hot, Black Hot, Rainbow, Ironbow, Lava, Graded Fire, Fusion, Red Hot / High Contrast, Arctic and Sepia**, plus independent analog-camera effects. RC3 revises thermal processing and restoration of materials when the effect is disabled; repeated-flight limitations are listed below.
-- **Lower camera and flashlight:** a body-mounted downward camera with Toggle/Hold control, a separate downward crosshair and a hidden horizon in downward view. Enable the flashlight in settings and operate it through its assigned button.
-- **Artifact collection:** collect the nearest artifact within a configurable **0.5–10 m** reach. Holding the action repeats collection attempts as you approach.
-- **Scanner:** configurable brackets and distances for loaded NPCs, mutants and anomalies, with faction icons for NPCs. Scanning uses targets already loaded by the game.
-- **Battery simulation:** optional LiPo simulation with **300–20000 mAh** capacity and **2–8S** packs. Consumption, pack mass, voltage sag/recovery and temperature affect flight. Telemetry shows charge, voltage, current, used mAh and LOW/LAND warnings. A new flight starts with a full pack; **F9 preserves remaining charge**, and menus/focus pauses do not drain it.
-- **Wind and radio links:** configure steady and vertical wind, gusts, and independent **control-link** and **video-link** range, loss and recovery settings.
-- **World controls:** adjust weather, time, world freeze and loading distance. RC3 reworks world, rendering and distant-vegetation coverage with memory checks and gradual application. Requested distance and actually applied coverage can differ.
+Камера движется плавнее между шагами симуляции. Улучшены отображение брони персонажа, переходы в режим FPV и обратно, а также прорисовка дальнего ландшафта у Кордона и ЧАЭС. Полёт можно начать, пока инициализируется тепловизор. В КПК и F6 эффекты радиации со звуком счётчика Гейгера и урон дрону от радиации настраиваются отдельно.
 
-**Interface languages:** English, Russian, Ukrainian, Polish and German. Some new advanced settings may still use English labels.
+<a id="install"></a>
+## Установка и первый полёт
 
-## RC3 changes from RC2
+Понадобятся **Windows 10 или 11 x64**, версия **S.T.A.L.K.E.R. 2 для ПК (Win64)** и совместимая с вашей версией игры сборка **UE4SS**. Установщик не поддерживает WinGDK и Microsoft Store. Установка через Vortex не проверялась.
 
-- Added detailed drone build and flight physics settings, 3-inch / 5-inch / 7-inch profiles, and complete build import/export.
-- Expanded rate tuning with Legacy, Actual and Betaflight models, response-curve graphs and rate-settings transfer.
-- Redesigned OSD Studio with 15 indicators, search, preview, drag-and-drop positioning, resizing, fonts, colours, four layout slots and layout import/export.
-- Added wind and gusts, with separate range, loss and recovery settings for the control and video links.
-- Reworked world and distant-vegetation loading with available-memory checks and gradual application of coverage settings.
-- Updated PDA integration, thermal processing and restoration of materials when thermal vision is disabled.
+1. Установите UE4SS отдельно. Убедитесь, что сборка поддерживает API EngineTick и хук EngineTick включён.
+2. Закройте игру. Скачайте **ZoneFPV-0.3.0-RC4.2.zip** из раздела Assets на [странице релиза](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4.2) или выберите Manual download на Nexus Mods. Архивы Source code предназначены для разработчиков.
+3. Полностью распакуйте ZIP и запустите **`Setup.cmd`**. Если установщик запросит путь, укажите папку игры.
+4. Подключите геймпад или переведите передатчик в режим USB-джойстика. Запустите игру и загрузите сохранение.
+5. Откройте **КПК → ZoneFPV** или **F6 → Настройки → Контроллер**. Выберите устройство, откалибруйте оси и проверьте направление стиков.
+6. В режимах Acro и Angle опустите стик газа до минимума, в 3D установите его по центру. Закройте меню и КПК, затем нажмите **F8**.
 
-Combat modes, artifact collection, the scanner, battery simulation, button/CH assignments and shared PDA/F6 settings remain available from earlier releases. The changes above describe the additions and revisions in RC3.
+| Клавиша по умолчанию | Действие |
+|---|---|
+| F6 | Открыть настройки |
+| F8 | Войти в FPV или вернуться к персонажу |
+| F9 | Вернуть дрон к точке старта с оставшимся зарядом |
 
-## Requirements and installation
+**При обновлении** устанавливайте весь комплект из одного релиза. Установщик проверяет файлы по манифесту, создаёт резервную копию предыдущей версии и сохраняет настройки, калибровку и раскладки OSD. Игрокам не нужны Python и компилятор. UE4SS и патчи совместимости устанавливаются отдельно.
 
-Requires **Windows 10/11 x64**, the **Win64 PC build** of S.T.A.L.K.E.R. 2, and a separately installed **game-compatible UE4SS runtime**. This installer does **not support WinGDK / Microsoft Store layouts**.
+<a id="features"></a>
+## Возможности
 
-1. Install UE4SS compatible with your exact game update. RC4 requires **EngineTick API support and an enabled EngineTick hook**.
-2. Close the game. Extract the complete **ZoneFPV-0.3.0-RC4-smooth-flight.zip** and run **Setup.cmd**. Select the game folder if prompted.
-3. Update the matching **Lua, EXE, DLL and PAK/UCAS/UTOC files together**, then restart the game.
-4. Connect your transmitter in **USB Joystick** mode or connect a gamepad. Load a save, open **PDA → ZoneFPV** or **F6 → Settings → Controller**, select the device, check stick directions and calibrate.
-5. Defaults: **F6 — settings; F8 — enter/leave FPV; F9 — return to launch**. Lower throttle in Acro/Angle or centre it in 3D before entering FPV. Close the menu/PDA to fly.
+### Полёт и управление
 
-The installer checks the release manifest, preserves settings, calibration and layouts, and backs up the previous mod. Players need no compiler or Python. UE4SS and compatibility patches are installed separately; the installer preserves UE4SS settings and other mods. See the included README and DEPENDENCIES files for this package's installation and runtime requirements.
+- **Acro, Angle и 3D.** Свободное управление, самовыравнивание или реверсивная тяга. Настраиваются скорость, наклон камеры, реакция на столкновения и звук моторов.
+- **Готовые сборки.** 3-дюймовый Cinewhoop, 5-дюймовый Freestyle и 7-дюймовый дальнолёт. Можно импортировать и экспортировать сборки. Дополнительная модель физики учитывает массу, габариты и расположение компонентов при расчёте центра масс и инерции.
+- **Отклик стиков.** Модели Legacy, Actual и Betaflight с отдельными кривыми для крена, тангажа и рыскания. Настраивайте экспоненту и пределы угловой скорости по графику.
+- **Контроллеры.** Поддерживаются DirectInput, XInput и WinMM, профили устройств, калибровка четырёх осей и назначение действий на кнопки и каналы.
 
-**On GitHub, download the attached installer ZIP from Releases; on Nexus Mods, use Manual download.** Extract the complete archive and run **Setup.cmd**. **Vortex installation is untested.** The automatic GitHub Source code archives are for development.
+### Камера и интерфейс
 
-## Limits and support
+- **КПК и F6** используют общие настройки. Интерфейс доступен на русском, украинском, английском, польском и немецком языках.
+- **Редактор OSD.** Выберите один из 15 показателей через поиск, настройте положение и размер на предпросмотре, задайте шрифт и цвет. Доступны четыре слота раскладок, импорт и экспорт.
+- **Ночное видение и тепловизор.** Палитры White Hot, Black Hot, Rainbow, Ironbow, Lava, Graded Fire, Fusion, Red Hot / High Contrast, Arctic и Sepia. Эффекты аналоговой камеры включаются отдельно.
+- **Нижняя камера и фонарь.** Для вида вниз предусмотрено отдельное перекрестие, искусственный горизонт скрывается. Камеру можно переключать нажатием или удержанием кнопки.
 
-**RC4 remains a release candidate.**
+### Исследование Зоны
 
-- **White distant terrain/areas remain a known issue; a complete fix has not been confirmed.**
-- Under memory pressure, adaptive loading can reduce the **actually applied distance** while retaining your requested setting. Increased range costs memory and streaming work; loading controls cannot guarantee that missing geometry, vegetation or collision will appear.
-- **Thermal vision after repeated FPV flights and stability over long sessions remain incompletely validated.** The thermal changes do not establish that every restoration problem is fixed. Performance and stability still depend on the scene, settings and mod combination.
-- Build physics, battery behaviour and radio-link behaviour are approximations. **Alternative FPV** retains reduced remote simulation.
-- Use a UE4SS build compatible with your exact game update. Controller profiles still require direction and calibration checks; physical DualShock 4 testing is pending.
-- Borderless/windowed play is recommended for the external OSD.
+- **Сканер** отмечает загруженных игрой персонажей, мутантов и аномалии. Показывает расстояние до них и значки группировок у персонажей.
+- **Сбор артефактов.** Радиус настраивается от 0,5 до 10 м. Удерживайте назначенную кнопку, чтобы повторять попытки сбора при приближении.
+- **Снаряжение.** Доступны разведывательный режим без вооружения, камикадзе, сброс гранат и комбинированный режим.
+- **Окружение.** Меняйте погоду и время суток, останавливайте время в игровом мире и регулируйте дальность загрузки объектов и растительности.
 
-For bug reports, include your **game, UE4SS and ZoneFPV versions**, drone profile, flight mode, relevant settings, other installed mods, reproduction steps, **UE4SS.log** and **performance.txt**. A screenshot or video is useful for visual issues.
+### Батарея, ветер и связь
 
-To uninstall, close the game and use **Uninstall.ps1** from the extracted installer, supplying your game folder through its **GameRoot** parameter.
+- **Модель LiPo** поддерживает батареи ёмкостью от 300 до 20 000 мА·ч и конфигурации от 2S до 8S. Учитываются масса, температура, просадка и восстановление напряжения. OSD показывает заряд, напряжение, ток, расход и предупреждения LOW/LAND.
+- Новый полёт начинается с полной батареей. При возврате по F9 остаток заряда сохраняется. Во время паузы в меню или при потере фокуса заряд не расходуется.
+- Настраиваются постоянный и вертикальный ветер, порывы, а также дальность, потеря и восстановление сигнала отдельно для управления и видео.
 
-[GitHub releases / download mirror](https://github.com/mrwinka/ZoneFPV/releases) · [Nexus Mods](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799) · [Public source code](https://github.com/mrwinka/ZoneFPV)
+<a id="support"></a>
+## Ограничения и поддержка
 
-## Building from source
+**0.3.0 RC 4.2 остаётся релиз-кандидатом.**
 
-This source snapshot includes the Lua runtime, C++ sources for the input helper, native game bridge and sensory gate, MinHook, build/install scripts, tests, and the mod's authored thermal assets and tooling. Native sources are in `src`, Lua runs from `mod/Scripts`, and thermal authoring/support code is under `tools/thermal-material`. Some authoring scripts and historical test fixtures are intentionally kept under `build`.
+- Вдали могут оставаться белые участки ландшафта. Полное устранение проблемы пока не подтверждено.
+- Детальная геометрия и растительность подгружаются постепенно. Сверяйте выбранное значение с фактически применённым. Увеличение дальности повышает расход памяти и может снизить FPS.
+- При входе в FPV и возвращении к персонажу возможны короткие паузы. Стабильность тепловизора при повторных полётах и длительных игровых сессиях проверена не во всех сценариях.
+- Физика сборки, батарея и радиосвязь моделируются приближённо. В режиме Alternative FPV симуляция удалённых объектов ограничена.
+- Проверка с физическим DualShock 4 ограничена. Для внешнего OSD рекомендуется оконный режим или окно без рамки.
 
-**Source provenance and scope:** see [`SOURCE_SNAPSHOT.txt`](SOURCE_SNAPSHOT.txt). The snapshot is based on the saved RC3 source revision. All 98 runtime Lua modules and the 146 non-EXE/DLL entries in the release manifest match the distributed RC3 installer. The public source package excludes `ZoneFPVInput.exe`, `ZoneFPVNative.dll` and `ZoneFPVSensory.dll`. A byte-identical rebuild of all distributed binaries from this source snapshot has not been independently established.
+**Как сообщить об ошибке.** В разделе Bugs на [Nexus Mods](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799?tab=bugs) укажите версии игры, UE4SS и ZoneFPV, сборку дрона, режим полёта, настройки и другие установленные моды. Опишите шаги воспроизведения и приложите соответствующий фрагмент `UE4SS.log`. Для проблем с прорисовкой полезен скриншот с выбранной и фактической дальностью.
 
-The original `v0.3.0-rc3` release tag was created before this source publication and points to the earlier repository tree. Use this updated source tree for RC3 development; the attached **ZoneFPV-0.3.0-RC4-smooth-flight.zip** remains the installer for players.
+**Удаление.** Закройте игру и запустите `Uninstall.ps1` из распакованного установщика, передав путь к папке игры через параметр `-GameRoot`.
 
-### Native components
+<a id="build"></a>
+## Сборка из исходников
 
-Install **Visual Studio C++ Build Tools with MSVC x64 and the Windows SDK**, then run PowerShell from the source checkout:
+Используйте [исходники тега v0.3.0-rc4.2](https://github.com/mrwinka/ZoneFPV/tree/v0.3.0-rc4.2). Сведения в `SOURCE_SNAPSHOT.txt` относятся к исходному снимку RC3.
+
+Установите **Visual Studio C++ Build Tools с MSVC x64 и Windows SDK**. В корне репозитория выполните в PowerShell
 
 ```powershell
 .\Build.ps1
@@ -95,21 +99,15 @@ Install **Visual Studio C++ Build Tools with MSVC x64 and the Windows SDK**, the
 .\Sensory-Build.ps1
 ```
 
-- `Build.ps1` builds and copies `mod/ZoneFPVInput.exe`.
-- `Native-Build.ps1` builds `ZoneFPVNative.dll`, runs its included native checks and copies the DLL into `mod`.
-- `Sensory-Build.ps1` builds and copies `mod/ZoneFPVSensory.dll`. Its checked-in `src/sensory_profile.h` targets the qualified RC3 game executable; it is not a universal profile for other game updates.
+Скрипты собирают `ZoneFPVInput.exe`, `ZoneFPVNative.dll` и `ZoneFPVSensory.dll` и копируют их в `mod`. Для обоих DLL-скриптов доступен параметр `-NoStage`, который оставляет существующие DLL в папке мода без изменений. Проверьте совместимость `src/sensory_profile.h` с вашей сборкой игры.
 
-`Native-Build.ps1` and `Sensory-Build.ps1` accept `-NoStage` to leave the existing DLLs in `mod` unchanged. These scripts do not install UE4SS or rebuild the thermal content containers.
+### Тепловизор и упаковка
 
-### Thermal content and packaging
+Сборка нативных компонентов не устанавливает UE4SS и не пересобирает ресурсы тепловизора. Используйте согласованные версии Lua, EXE, DLL и контейнеров PAK/UCAS/UTOC. Манифест `Release-Payload.json` содержит контрольные суммы файлов опубликованной сборки. У самостоятельно собранных бинарных файлов они могут отличаться.
 
-The source package includes the mod's thermal HLSL, Python/PowerShell authoring and packaging tools, authored `.uasset` files, and the matching cooked containers in `packages`. Rebuilding those containers requires an external **Zone Kit / UE 5.5 SDK**, its editor-scripting environment, and local configuration. The historical cook/packaging workflow also used absolute paths and private plans, receipts and inventories that are not distributed. It therefore needs adaptation and new local SDK inputs; a portable, one-command reproduction of the historical package is not provided.
+### Проверки
 
-Keep Lua, native binaries and content containers from the same release together. `Release-Payload.json` records hashes for the published installer. Newly built binaries may have different hashes, so a newly assembled distribution needs a corresponding manifest; the source checkout alone is not a ready-to-install release.
-
-### Tests and validation
-
-Available test entry points include:
+Для Lua-тестов требуется **Lua 5.4**, для нативных тестов — **MSVC**. Тест установщика требует полного комплекта файлов, соответствующего манифесту.
 
 ```powershell
 .\Test.ps1 -LuaPath 'C:\path\to\lua.exe'
@@ -118,12 +116,8 @@ Available test entry points include:
 .\tests\installer_test.ps1
 ```
 
-Lua tests require **Lua 5.4**, supplied separately; native tests require **MSVC**. Installer tests require a complete payload matching `Release-Payload.json`, including the three native binaries omitted from this source archive. Several Lua suites require fixture arguments. Four tests depend on private aircraft/input/calibration captures that are excluded; their names are listed in `SOURCE_SNAPSHOT.txt`.
+Результаты RC3 в `VALIDATION.md` относятся к той версии. Автоматические проверки не охватывают все игровые сцены, физические контроллеры и длительные полёты.
 
-[`VALIDATION.md`](VALIDATION.md) records the existing checks and limitations for the RC3 installer. It reports **209 passed, 37 failed and 5 skipped** in the qualified Lua inventory run; the full suite is not passing. Those are historical package results, not a new test run of this source publication. Some fixtures require additional arguments or updates.
+## Лицензии
 
-Offline tests and package checks do not validate every game scene, physical controller, repeated-flight thermal behaviour or FPS result.
-
-## Licensing
-
-ZoneFPV code is MIT; see [`LICENSE.txt`](LICENSE.txt). The included Betaflight OSD font is separately licensed under **GPL-3.0-or-later**; its files and licence are in `mod/fonts`. MinHook has its own included licence. UE4SS and third-party compatibility patches are installed separately.
+Код ZoneFPV распространяется по [лицензии MIT](https://github.com/mrwinka/ZoneFPV/blob/v0.3.0-rc4.2/LICENSE.txt). Шрифт Betaflight OSD распространяется отдельно по GPL-3.0-or-later. Файлы и лицензия шрифта находятся в `mod/fonts`. Для MinHook действует собственная лицензия, включённая в комплект.
