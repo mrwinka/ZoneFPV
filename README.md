@@ -1,5 +1,139 @@
 # ZoneFPV
 
+<a id="english"></a>
+
+**English** · [Русский ↓](#russian)
+
+Fly an FPV drone in S.T.A.L.K.E.R. 2 with a USB radio transmitter or gamepad. Explore the Zone from above, scan your surroundings and collect artifacts. Start with a preset or tune a build to suit your flying style.
+
+**0.3.0 RC 4.2** · Release candidate for Windows x64
+
+[Download ZoneFPV-0.3.0-RC4.2.zip](https://github.com/mrwinka/ZoneFPV/releases/download/v0.3.0-rc4.2/ZoneFPV-0.3.0-RC4.2.zip) · [Nexus Mods](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799?tab=files) · [Release history](https://github.com/mrwinka/ZoneFPV/releases)
+
+[What’s new](#en-changes) · [Installation](#en-install) · [Features](#en-features) · [Known issues and support](#en-support) · [Building from source](#en-build)
+
+<a id="en-changes"></a>
+## What’s new in 0.3.0 RC 4.2
+
+- **Returning from FPV.** Improved ground checks reduce the risk of your character falling through the terrain when you leave FPV.
+- **Draw distance.** Improved how the mod handles changes during flight. The effective distance can still fall short of your setting when memory is limited.
+- **Mouse wheel support.** Scroll through long lists and settings panels in the PDA and F6 menus.
+- **Drone destruction.** Fixed an issue where a drone in Kamikaze or Combined mode could disappear without an explosion when its health reached zero, including from radiation damage.
+- **OSD editor.** All 12 color names and the RSSI label are now localized in all five interface languages.
+
+### Highlights from RC 4 and RC 4.1
+
+Camera movement is smoother between physics updates. Earlier updates improved armor rendering, transitions into and out of FPV, and distant terrain near Cordon and the Chornobyl Nuclear Power Plant. You can start flying while thermal vision initializes. The PDA and F6 menus have separate settings for radiation effects with Geiger counter audio and radiation damage to the drone.
+
+<a id="en-install"></a>
+## Installation and first flight
+
+You’ll need **Windows 10 or 11 x64**, the **Win64 PC version of S.T.A.L.K.E.R. 2** and a **UE4SS** build compatible with your game update. The installer does not support WinGDK or Microsoft Store installations. Vortex installation is untested.
+
+1. Install UE4SS separately. Make sure your build supports the EngineTick API and the EngineTick hook is enabled.
+2. Close the game. Download **ZoneFPV-0.3.0-RC4.2.zip** from Assets on the [GitHub release page](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4.2) or choose Manual download on Nexus Mods. GitHub’s Source code archives are for developers.
+3. Extract the entire ZIP and run **`Setup.cmd`**. Select your game folder if prompted.
+4. Connect your gamepad or put your transmitter in USB joystick mode. Launch the game and load a save.
+5. Open **PDA → ZoneFPV** or **F6 → Settings → Controller**. Select your device, calibrate all four axes and check the direction of each stick.
+6. Lower the throttle fully in Acro or Angle mode, or center it in 3D mode. Close the menu and PDA, then press **F8**.
+
+| Default key | Action |
+|---|---|
+| F6 | Open settings |
+| F8 | Enter FPV or return to your character |
+| F9 | Return the drone to its launch point with the remaining battery charge |
+
+**Updating an existing installation?** Install the complete package from one release. The installer verifies the files against the manifest, backs up the previous version and preserves settings, calibration and OSD layouts. Players do not need Python or a compiler. Install UE4SS and any compatibility patches separately.
+
+<a id="en-features"></a>
+## Features
+
+### Flight and controls
+
+- **Acro, Angle and 3D.** Choose free rotation, self-leveling or reversible thrust. Adjust speed, camera tilt, collision response and motor sound.
+- **Drone builds.** Start with a 3-inch Cinewhoop, a 5-inch Freestyle or a 7-inch long-range preset. Import and export complete builds. Optional build physics uses component mass, dimensions and placement to calculate the center of mass and inertia.
+- **Stick response.** Choose Legacy, Actual or Betaflight rates with independent roll, pitch and yaw curves. Use the graph to fine-tune expo and angular speed limits.
+- **Controllers.** DirectInput, XInput and WinMM support, device profiles, four-axis calibration and action bindings for buttons and channels.
+
+### Camera and interface
+
+- **PDA and F6** share the same settings. The interface is available in English, Russian, Ukrainian, Polish and German.
+- **OSD editor.** Search 15 indicators, move and resize them in the preview, and choose a font and color. Save up to four layouts or import and export them.
+- **Night vision and thermal imaging.** Thermal palettes include White Hot, Black Hot, Rainbow, Ironbow, Lava, Graded Fire, Fusion, Red Hot / High Contrast, Arctic and Sepia. Analog camera effects are independent.
+- **Downward camera and flashlight.** The downward view has its own crosshair and hides the artificial horizon. Switch views with a toggle or hold a button.
+
+### Exploring the Zone
+
+- **Scanner.** Mark NPCs, mutants and anomalies already loaded by the game. See distances and NPC faction icons.
+- **Artifact collection.** Adjust the pickup range from 0.5 to 10 m. Hold the assigned button to retry collection as you approach.
+- **Equipment.** Choose unarmed reconnaissance, Kamikaze, Grenade Drop or Combined mode.
+- **World settings.** Change the weather and time of day, freeze world time and adjust how far away objects and vegetation load.
+
+### Battery, wind and radio link
+
+- **LiPo simulation** supports 300–20,000 mAh batteries in 2S–8S configurations. The model accounts for battery mass, temperature, voltage sag and recovery. The OSD shows remaining charge, voltage, current, capacity used and LOW/LAND warnings.
+- Each new flight starts with a full battery. F9 preserves the remaining charge. The battery stops draining during menu and focus-loss pauses.
+- Adjust steady wind, vertical wind and gusts. Configure range, signal loss and recovery separately for the control and video links.
+
+<a id="en-support"></a>
+## Known issues and support
+
+**0.3.0 RC 4.2 is still a release candidate.**
+
+- White patches may still appear on distant terrain. A complete fix has yet to be confirmed.
+- Detailed geometry and vegetation load gradually. Compare your requested distance with the effective value. Increasing the range uses more memory and may lower frame rates.
+- Brief pauses can occur when entering or leaving FPV. Thermal vision across repeated flights and stability during long sessions still need more testing.
+- Build physics, battery behavior and radio links are approximations. Alternative FPV limits simulation of distant objects.
+- Physical DualShock 4 testing has been limited. Borderless or windowed mode is recommended for the external OSD.
+
+**Reporting a bug.** Open the [Bugs tab on Nexus Mods](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799?tab=bugs). Include your game, UE4SS and ZoneFPV versions, drone build, flight mode, relevant settings and other installed mods. Describe how to reproduce the issue and attach the relevant section of `UE4SS.log`. For draw distance issues, include a screenshot showing the requested and effective values.
+
+**Uninstalling.** Close the game and run `Uninstall.ps1` from the extracted installer. Pass your game folder to the `-GameRoot` parameter.
+
+<a id="en-build"></a>
+## Building from source
+
+Use [the source tagged v0.3.0-rc4.2](https://github.com/mrwinka/ZoneFPV/tree/v0.3.0-rc4.2). The notes in `SOURCE_SNAPSHOT.txt` describe the original RC3 snapshot.
+
+Install **Visual Studio C++ Build Tools with MSVC x64 and the Windows SDK**. Open PowerShell in the repository root and run
+
+```powershell
+.\Build.ps1
+.\Native-Build.ps1
+.\Sensory-Build.ps1
+```
+
+These scripts build `ZoneFPVInput.exe`, `ZoneFPVNative.dll` and `ZoneFPVSensory.dll` respectively and copy them into `mod`. Both DLL build scripts accept `-NoStage` to leave the existing DLLs in place. Check that `src/sensory_profile.h` matches your game build.
+
+### Thermal content and packaging
+
+The native build scripts do not install UE4SS or rebuild thermal assets. Keep Lua files, executables, DLLs and PAK/UCAS/UTOC containers from the same release together. The hashes in `Release-Payload.json` refer to the published package. Locally compiled binaries may have different hashes.
+
+### Tests
+
+Lua tests require **Lua 5.4**. Native tests require **MSVC**. Installer tests require a complete package matching the manifest.
+
+```powershell
+.\Test.ps1 -LuaPath 'C:\path\to\lua.exe'
+.\Test-Native.ps1
+.\Test-ThermalRuntime.ps1
+.\tests\installer_test.ps1
+```
+
+The RC3 results in `VALIDATION.md` apply to that release. Automated checks cannot cover every game scene, physical controller or extended flight session.
+
+## Licensing
+
+ZoneFPV code is available under the [MIT license](https://github.com/mrwinka/ZoneFPV/blob/v0.3.0-rc4.2/LICENSE.txt). The Betaflight OSD font is licensed separately under GPL-3.0-or-later. Its files and license are in `mod/fonts`. MinHook includes its own license.
+
+---
+
+<a id="russian"></a>
+
+# ZoneFPV — Русский
+
+[English ↑](#english) · **Русский**
+
 Управляйте FPV-дроном в S.T.A.L.K.E.R. 2 с USB-передатчика или геймпада. Исследуйте Зону с воздуха, сканируйте окрестности и собирайте артефакты. Подберите готовую сборку или настройте дрон под свой стиль полёта.
 
 **0.3.0 RC 4.2** · Релиз-кандидат для Windows x64
@@ -121,3 +255,4 @@
 ## Лицензии
 
 Код ZoneFPV распространяется по [лицензии MIT](https://github.com/mrwinka/ZoneFPV/blob/v0.3.0-rc4.2/LICENSE.txt). Шрифт Betaflight OSD распространяется отдельно по GPL-3.0-or-later. Файлы и лицензия шрифта находятся в `mod/fonts`. Для MinHook действует собственная лицензия, включённая в комплект.
+
