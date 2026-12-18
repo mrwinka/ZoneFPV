@@ -1,84 +1,16 @@
 {
-  "release": "0.3.0 RC3",
-  "tag": "v0.3.0-rc3",
-  "channel": "prerelease",
-  "prepared_date": "2026-11-05",
-  "published": false,
+  "release": "0.3.0 RC 4.2",
+  "tag": "v0.3.0-rc4.2",
+  "published": true,
   "publication": {
-    "github": "prepared_not_yet_verified_published",
-    "nexus": "prepared_not_yet_verified_published",
-    "remote_download_verified": false
+    "github": "https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4.2"
   },
   "archive": {
-    "name": "ZoneFPV-0.3.0-RC3.zip",
-    "bytes": 2095739,
-    "sha256": "b331a18c280ea1fa98aa634263f9655b2cf206114eeb95cb08ac5ca667eec954",
-    "members_verified": 167,
-    "file_checksums_verified": 166
+    "name": "ZoneFPV-0.3.0-RC4.2.zip",
+    "bytes": 2078819,
+    "sha256": "93097daf359c196bbacd42ef5e11cfa0b23839e8c13e17936d5e22c90dfb6045",
+    "members_verified": 169,
+    "file_checksums_verified": 168
   },
-  "runtime_manifest": {
-    "file": "Release-Payload.json",
-    "entries_verified": 149,
-    "runtime_files": 145,
-    "containers": 4
-  },
-  "payload_sha256": {
-    "mod/ZoneFPVInput.exe": "8c40d1c957603811a59deee1f7d2b172da6aaf9542e276be7d0857e4c8cd6ff5",
-    "mod/ZoneFPVNative.dll": "3dd8b42f34621d4a6d7d121c0b261798839f659a28c1d9df85b1a70f4ccf0f59",
-    "mod/ZoneFPVSensory.dll": "df6a60973be28ab4520a3459aaab440057f6568f54d76b89e2bc08b48b73c6fb",
-    "Release-Payload.json": "2ef652aa4a728c1fd9fd0de3065f1c4d80d4de0df0ea1c3c83d19f5c8cb3308c"
-  },
-  "static_validation": {
-    "lua_modules": 98,
-    "static_local_import_targets": 96,
-    "missing_local_imports": [],
-    "powershell_scripts_parsed": 7,
-    "required_native_exports": 42,
-    "game_api_execution": false,
-    "win64_check_only_passed": true,
-    "installed": false
-  },
-  "automated_tests": {
-    "native_service_contracts_passed": 92,
-    "targeted_thermal_cases_passed": 15,
-    "targeted_breakdown": {
-      "real_run_fixture": 10,
-      "extinction_wire_fixture": 5
-    },
-    "lua_inventory": {
-      "passed": 209,
-      "failed": 37,
-      "skipped": 5
-    },
-    "full_suite_passed": false,
-    "notes": "The stock runner requires fixture arguments for several suites. Four thermal fixture mismatches were inspected; 14 captured-cleanup scenarios remain blocked/unvalidated. Other failures are not all classified or resolved."
-  },
-  "source_build": {
-    "sensory_source": "src/native_sensory_gate.cpp",
-    "sensory_source_sha256": "326006a2ff48b92212f5c1616c51cd04dea79072f1268058b3cd4faa022fff49",
-    "sensory_profile": "src/sensory_profile.h",
-    "sensory_profile_sha256": "d5cffc8392a0069ccaaf0857918c200a517457bd4b037c6774a9c242ea3b8251",
-    "packaged_sensory_dll_matches_reviewed_binding_receipt": true,
-    "sensory_no_stage_build_passed": true,
-    "binary_reproducibility_claimed": false
-  },
-  "live": {
-    "final_payload_tested": false,
-    "long_soak_verified": false,
-    "repeated_flight_thermal_fixed_verified": false,
-    "white_distant_terrain_fixed_verified": false
-  },
-  "target": {
-    "game_layout": "Win64",
-    "wingdk_supported": false,
-    "ue4ss_bundled": false,
-    "requires": "Compatible UE4SS exposing EGameThreadMethod.EngineTick with the EngineTick hook enabled"
-  },
-  "limitations": [
-    "White distant areas are not confirmed fixed.",
-    "Adaptive loading may reduce applied distance under memory pressure.",
-    "Repeated-flight thermal and long live soak are not fully validated.",
-    "No universal FPS, crash or compatibility guarantee.",
-    "Vortex installation unverified."
-  ]
+  "scope": "Tagged ZIP only. GitHub asset digest and packaged checksums verified. No live game test."
 }

@@ -1,23 +1,37 @@
-## RC4 highlights
+# ZoneFPV 0.3.0 RC 4.2
 
-- Smoother camera motion between physics steps. Removed a repeated search for unused radiation materials that caused periodic stutters.
-- Improved distant terrain around the Cordon and the Chornobyl plant. Detailed geometry depends on streaming capacity.
-- F6 and the PDA now have separate durability settings for radiation effects with Geiger audio and radiation damage to the drone. Both default to off. Damage requires drone durability.
-- Flight starts while thermal vision initializes. Switching palettes reuses the camera material. Rain effects recover after weather changes.
+[ZoneFPV-0.3.0-RC4.2.zip](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4.2) · [Setup / Установка](SITE_INSTALL.md)
 
-Short pauses can still occur when entering or leaving FPV.
+UE4SS is not included. Install a compatible build separately and enable the EngineTick hook.
 
-Download ZoneFPV-0.3.0-RC4-smooth-flight.zip, close the game, extract the full archive and run Setup.cmd. Requires compatible UE4SS with EngineTick enabled. F6 opens settings, F8 toggles FPV and F9 resets the drone.
+UE4SS не входит в комплект. Установите совместимую сборку отдельно и включите хук EngineTick.
 
-## Новое в RC4
+## What’s new in 0.3.0 RC 4.2
 
-- Камера плавнее движется между шагами физики. Убран повторный поиск материалов радиации, вызывавший рывки.
-- Исправлены пропуски дальнего рельефа у Кордона и ЧАЭС. Детализация зависит от доступных ресурсов.
-- В разделе **F6 → Прочность** и в КПК отдельно включаются эффекты радиации с треском счётчика и урон дрону от радиации. По умолчанию оба параметра выключены. Для урона нужна включённая прочность.
-- Полёт начинается во время подготовки тепловизора. При смене палитры используется уже созданный материал камеры. После смены погоды восстанавливаются эффекты дождя.
+- **Returning from FPV.** Improved ground checks reduce the risk of your character falling through the terrain when you leave FPV.
+- **Draw distance.** Improved how the mod handles changes during flight. The effective distance can still fall short of your setting when memory is limited.
+- **Mouse wheel support.** Scroll through long lists and settings panels in the PDA and F6 menus.
+- **Drone destruction.** Fixed an issue where a drone in Kamikaze or Combined mode could disappear without an explosion when its health reached zero, including from radiation damage.
+- **OSD editor.** All 12 color names and the RSSI label are now localized in all five interface languages.
 
-При входе в FPV и выходе возможна короткая пауза.
+### Highlights from RC 4 and RC 4.1
 
-Закройте игру, распакуйте весь ZIP и запустите Setup.cmd. Нужен совместимый UE4SS с включённым EngineTick.
+Camera movement is smoother between physics updates. Earlier updates improved armor rendering, transitions into and out of FPV, and distant terrain near Cordon and the Chornobyl Nuclear Power Plant. You can start flying while thermal vision initializes. The PDA and F6 menus have separate settings for radiation effects with Geiger counter audio and radiation damage to the drone.
 
-SHA-256 fbf08fb968c4db41dd05fb98636f16f576114db76aff754ab24b1b6302b955eb
+## Что нового в 0.3.0 RC 4.2
+
+- **Возврат из FPV.** Улучшена проверка поверхности под персонажем при выходе из режима дрона. Это снижает риск провалиться под землю.
+- **Дальность прорисовки.** Улучшена обработка изменений дальности во время полёта. Если памяти недостаточно, фактическая дальность по-прежнему может быть ниже выбранной.
+- **Прокрутка колёсиком.** В КПК и меню F6 теперь можно прокручивать длинные списки и панели с настройками.
+- **Уничтожение дрона.** Исправлен случай, когда в режиме камикадзе или комбинированном режиме дрон исчезал без взрыва при потере последней единицы прочности, например от радиации.
+- **Редактор OSD.** Названия всех 12 цветов и пояснение к RSSI переведены на все пять языков интерфейса.
+
+### Из предыдущих обновлений RC 4 и RC 4.1
+
+Камера движется плавнее между шагами симуляции. Улучшены отображение брони персонажа, переходы в режим FPV и обратно, а также прорисовка дальнего ландшафта у Кордона и ЧАЭС. Полёт можно начать, пока инициализируется тепловизор. В КПК и F6 эффекты радиации со звуком счётчика Гейгера и урон дрону от радиации настраиваются отдельно.
+
+The PDA and F6 menus offer Night Vision and 10 thermal palettes. NIR, SWIR and IR LED are internal identifiers. Saved selections for these three map to Night Vision in RC 4.2.
+
+В КПК и F6 доступны ночное видение и 10 палитр тепловизора. NIR, SWIR и IR LED остались в коде как внутренние идентификаторы. В RC 4.2 этим значениям в старых настройках соответствует ночное видение.
+
+SHA-256 · `93097daf359c196bbacd42ef5e11cfa0b23839e8c13e17936d5e22c90dfb6045`

@@ -30,7 +30,7 @@ Camera movement is smoother between physics updates. Earlier updates improved ar
 
 You’ll need **Windows 10 or 11 x64**, the **Win64 PC version of S.T.A.L.K.E.R. 2** and a **UE4SS** build compatible with your game update. The installer does not support WinGDK or Microsoft Store installations. Vortex installation is untested.
 
-1. Install UE4SS separately. Make sure your build supports the EngineTick API and the EngineTick hook is enabled.
+1. UE4SS is not included. Install it separately. Make sure your build supports the EngineTick API and the EngineTick hook is enabled.
 2. Close the game. Download **ZoneFPV-0.3.0-RC4.2.zip** from Assets on the [GitHub release page](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4.2) or choose Manual download on Nexus Mods. GitHub’s Source code archives are for developers.
 3. Extract the entire ZIP and run **`Setup.cmd`**. Select your game folder if prompted.
 4. Connect your gamepad or put your transmitter in USB joystick mode. Launch the game and load a save.
@@ -59,7 +59,7 @@ You’ll need **Windows 10 or 11 x64**, the **Win64 PC version of S.T.A.L.K.E.R.
 
 - **PDA and F6** share the same settings. The interface is available in English, Russian, Ukrainian, Polish and German.
 - **OSD editor.** Search 15 indicators, move and resize them in the preview, and choose a font and color. Save up to four layouts or import and export them.
-- **Night vision and thermal imaging.** Thermal palettes include White Hot, Black Hot, Rainbow, Ironbow, Lava, Graded Fire, Fusion, Red Hot / High Contrast, Arctic and Sepia. Analog camera effects are independent.
+- **Night vision and thermal imaging.** Thermal palettes include White Hot, Black Hot, Rainbow, Ironbow, Lava, Graded Fire, Fusion, Red Hot / High Contrast, Arctic and Sepia. Analog camera effects are independent. The PDA and F6 menus offer Night Vision and 10 thermal palettes. NIR, SWIR and IR LED are internal identifiers. Saved selections for these three map to Night Vision in RC 4.2.
 - **Downward camera and flashlight.** The downward view has its own crosshair and hides the artificial horizon. Switch views with a toggle or hold a button.
 
 ### Exploring the Zone
@@ -107,7 +107,7 @@ These scripts build `ZoneFPVInput.exe`, `ZoneFPVNative.dll` and `ZoneFPVSensory.
 
 ### Thermal content and packaging
 
-The native build scripts do not install UE4SS or rebuild thermal assets. Keep Lua files, executables, DLLs and PAK/UCAS/UTOC containers from the same release together. The hashes in `Release-Payload.json` refer to the published package. Locally compiled binaries may have different hashes.
+The native build scripts do not install UE4SS or rebuild thermal assets. Keep Lua files, executables, DLLs and PAK/UCAS/UTOC containers from the same release together. Use the manifest from the same ZIP or source revision as your files. Locally compiled binaries may have different hashes.
 
 ### Tests
 
@@ -160,7 +160,7 @@ ZoneFPV code is available under the [MIT license](https://github.com/mrwinka/Zon
 
 Понадобятся **Windows 10 или 11 x64**, версия **S.T.A.L.K.E.R. 2 для ПК (Win64)** и совместимая с вашей версией игры сборка **UE4SS**. Установщик не поддерживает WinGDK и Microsoft Store. Установка через Vortex не проверялась.
 
-1. Установите UE4SS отдельно. Убедитесь, что сборка поддерживает API EngineTick и хук EngineTick включён.
+1. UE4SS не входит в комплект. Установите его отдельно. Убедитесь, что сборка поддерживает API EngineTick и хук EngineTick включён.
 2. Закройте игру. Скачайте **ZoneFPV-0.3.0-RC4.2.zip** из раздела Assets на [странице релиза](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4.2) или выберите Manual download на Nexus Mods. Архивы Source code предназначены для разработчиков.
 3. Полностью распакуйте ZIP и запустите **`Setup.cmd`**. Если установщик запросит путь, укажите папку игры.
 4. Подключите геймпад или переведите передатчик в режим USB-джойстика. Запустите игру и загрузите сохранение.
@@ -189,7 +189,7 @@ ZoneFPV code is available under the [MIT license](https://github.com/mrwinka/Zon
 
 - **КПК и F6** используют общие настройки. Интерфейс доступен на русском, украинском, английском, польском и немецком языках.
 - **Редактор OSD.** Выберите один из 15 показателей через поиск, настройте положение и размер на предпросмотре, задайте шрифт и цвет. Доступны четыре слота раскладок, импорт и экспорт.
-- **Ночное видение и тепловизор.** Палитры White Hot, Black Hot, Rainbow, Ironbow, Lava, Graded Fire, Fusion, Red Hot / High Contrast, Arctic и Sepia. Эффекты аналоговой камеры включаются отдельно.
+- **Ночное видение и тепловизор.** Палитры White Hot, Black Hot, Rainbow, Ironbow, Lava, Graded Fire, Fusion, Red Hot / High Contrast, Arctic и Sepia. Эффекты аналоговой камеры включаются отдельно. В КПК и F6 доступны ночное видение и 10 палитр тепловизора. NIR, SWIR и IR LED остались в коде как внутренние идентификаторы. В RC 4.2 этим значениям в старых настройках соответствует ночное видение.
 - **Нижняя камера и фонарь.** Для вида вниз предусмотрено отдельное перекрестие, искусственный горизонт скрывается. Камеру можно переключать нажатием или удержанием кнопки.
 
 ### Исследование Зоны
@@ -237,7 +237,7 @@ ZoneFPV code is available under the [MIT license](https://github.com/mrwinka/Zon
 
 ### Тепловизор и упаковка
 
-Сборка нативных компонентов не устанавливает UE4SS и не пересобирает ресурсы тепловизора. Используйте согласованные версии Lua, EXE, DLL и контейнеров PAK/UCAS/UTOC. Манифест `Release-Payload.json` содержит контрольные суммы файлов опубликованной сборки. У самостоятельно собранных бинарных файлов они могут отличаться.
+Сборка нативных компонентов не устанавливает UE4SS и не пересобирает ресурсы тепловизора. Используйте согласованные версии Lua, EXE, DLL и контейнеров PAK/UCAS/UTOC. Используйте `Release-Payload.json` из того же архива или той же ревизии исходников. У самостоятельно собранных бинарных файлов они могут отличаться.
 
 ### Проверки
 

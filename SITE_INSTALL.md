@@ -1,9 +1,15 @@
-# ZoneFPV 0.3.0 RC3 — installation and troubleshooting / Установка
+# ZoneFPV 0.3.0 RC 4.2 — installation and troubleshooting / Установка
+
+**UE4SS is not included. Install a compatible build separately and enable the EngineTick hook.**
+
+**UE4SS не входит в комплект. Установите совместимую сборку отдельно и включите хук EngineTick.**
+
+[ZoneFPV 0.3.0 RC 4.2](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4.2) · [OSD & camera](README.md#en-features) · [OSD и камера](README.md#features)
 
 ## English
 
-1. Install a UE4SS runtime compatible with your exact S.T.A.L.K.E.R. 2 update. See [dependencies](DEPENDENCIES.md) and [UE4SS releases](https://github.com/UE4SS-RE/RE-UE4SS/releases). The current RC3 requires the `EGameThreadMethod.EngineTick` API and an enabled EngineTick hook; the installer preserves other runtime settings.
-2. Download **ZoneFPV-0.3.0-RC3.zip** from [Nexus](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799) or [GitHub Releases](https://github.com/mrwinka/ZoneFPV/releases). Choose the attached installer, not GitHub's automatic Source code archive.
+1. Install a UE4SS runtime compatible with your exact S.T.A.L.K.E.R. 2 update. See [dependencies](DEPENDENCIES.md) and [UE4SS releases](https://github.com/UE4SS-RE/RE-UE4SS/releases). The current RC 4.2 requires the `EGameThreadMethod.EngineTick` API and an enabled EngineTick hook; the installer preserves other runtime settings.
+2. Download **ZoneFPV-0.3.0-RC4.2.zip** from [Nexus](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799) or [GitHub Releases](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4.2). Choose the attached installer, not GitHub's automatic Source code archive.
 3. Close the game, extract the complete ZIP into a writable folder and run **Setup.cmd**. If prompted, select the installation folder containing `Stalker2`. The complete archive includes `Release-Payload.json`, the matching EXE/two DLLs, armament PAK and the thermal `.pak`/`.ucas`/`.utoc` set. Setup checks every declared payload hash before changing game files; update the entire archive together. Restart the game after installation.
 4. Connect a transmitter in **USB Joystick/HID** mode or a gamepad. Launch the game and load a save. The input helper starts automatically.
 5. Open **PDA → ZoneFPV** or **F6 → Settings → Controller**. Select the device, check four-axis directions and calibrate if needed. Settings and calibration work inside the PDA; a separate F6 window is not required.
@@ -14,7 +20,7 @@
 
 **Flight → Main** contains optional battery simulation: **300–20000 mAh, 2–8S**, default 1500 mAh/6S. A larger pack increases mass; voltage and load affect available thrust and consumption. New flights receive a full pack. F9 preserves remaining charge. Menus/focus pauses do not consume charge. Depletion cuts thrust, then returns control after a short fall. Changing battery settings during flight ends it; the next launch uses the new pack. Disable simulation for unrestricted battery duration.
 
-In **Equipment → Combat mode**, select normal, kamikaze, grenade drop or combined. **Image → OSD** configures telemetry/crosshairs and the new battery item; select and drag preview labels to move them. The same preferences apply in the PDA and F6.
+In **Equipment → Combat mode**, select normal, kamikaze, grenade drop or combined. **Image → OSD** configures telemetry/crosshairs and the battery indicator; select and drag preview labels to move them. The same preferences apply in the PDA and F6.
 
 ### Updating and removing
 
@@ -37,12 +43,12 @@ The optional global object limit is in **Settings → General**: `gc.MaxObjectsI
 - **Regional CNPP black effect or quest weather:** these remain separate limitations; the RC2 kamikaze feedback fix does not claim to remove regional effects.
 - **Lost menu binding:** with the game closed, remove only `bindings.txt` from the installed ZoneFPV folder to restore F6/F8/F9.
 
-For bug reports, include game/UE4SS/ZoneFPV versions, controller/interface, main/alternative and Acro/Angle/3D, loading multiplier, other mods, reproduction steps and relevant logs/video. RC3 remains a prerelease / release candidate.
+For bug reports, include game/UE4SS/ZoneFPV versions, controller/interface, main/alternative and Acro/Angle/3D, loading multiplier, other mods, reproduction steps and relevant logs/video. RC 4.2 remains a prerelease / release candidate.
 
 ## Русский
 
-1. Отдельно установите UE4SS для вашей версии S.T.A.L.K.E.R. 2. Ссылки — [DEPENDENCIES.md](DEPENDENCIES.md). Текущий RC3 требует API `EGameThreadMethod.EngineTick` и включённого хука EngineTick; остальные настройки runtime установщик сохраняет.
-2. Скачайте **ZoneFPV-0.3.0-RC3.zip** с [Nexus](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799) или из [выпусков GitHub](https://github.com/mrwinka/ZoneFPV/releases). Нужен приложенный установщик, а не автоматический Source code.
+1. Отдельно установите UE4SS для вашей версии S.T.A.L.K.E.R. 2. Ссылки — [DEPENDENCIES.md](DEPENDENCIES.md). Текущий RC 4.2 требует API `EGameThreadMethod.EngineTick` и включённого хука EngineTick; остальные настройки runtime установщик сохраняет.
+2. Скачайте **ZoneFPV-0.3.0-RC4.2.zip** с [Nexus](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799) или из [выпусков GitHub](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4.2). Нужен приложенный установщик, а не автоматический Source code.
 3. Закройте игру, полностью распакуйте ZIP в доступную для записи папку и запустите **Setup.cmd**. Выберите папку, содержащую `Stalker2`, если нужно. В полном архиве должны быть `Release-Payload.json`, соответствующие EXE/две DLL, PAK оснащения и набор тепловизора `.pak`/`.ucas`/`.utoc`. Setup проверяет хеш каждого файла манифеста до изменения игры; обновляйте весь комплект вместе. После установки запустите игру заново.
 4. Подключите пульт в **USB Joystick/HID** или геймпад, запустите игру и загрузите сохранение. Программа ввода запускается автоматически.
 5. Откройте **КПК → ZoneFPV** или **F6 → «Настройки → Пульт»**. Выберите устройство, проверьте четыре оси и при необходимости выполните калибровку. Всё работает прямо внутри КПК, отдельное окно F6 не требуется.
@@ -76,4 +82,4 @@ For bug reports, include game/UE4SS/ZoneFPV versions, controller/interface, main
 - **Чёрный эффект у ЧАЭС/квестовая погода:** отдельные известные ограничения; исправление взрыва камикадзе не заявляется как их устранение.
 - **Потеря кнопки меню:** при закрытой игре удалите только `bindings.txt` из папки ZoneFPV для возврата F6/F8/F9.
 
-Для отчёта укажите версии игры/UE4SS/ZoneFPV, устройство/интерфейс, основной/альтернативный и Acro/Angle/3D, подгрузку, другие моды, шаги воспроизведения и журналы/видео. RC3 остаётся предварительным выпуском / кандидатом в релиз.
+Для отчёта укажите версии игры/UE4SS/ZoneFPV, устройство/интерфейс, основной/альтернативный и Acro/Angle/3D, подгрузку, другие моды, шаги воспроизведения и журналы/видео. RC 4.2 остаётся предварительным выпуском / кандидатом в релиз.

@@ -188,7 +188,7 @@
     },
     {
       "path": "mod/Scripts/main.lua",
-      "sha256": "6fedea3d7bec33f0a89fbb6f27bc68f17df18bb82194ae1390dde39d53463c7e"
+      "sha256": "147b0c0cd7ff500fbe8ec7fd8602327718277770ab08e542c47277ed0acdb5e3"
     },
     {
       "path": "mod/Scripts/native_bridge.lua",
@@ -228,7 +228,7 @@
     },
     {
       "path": "mod/Scripts/pda_osd.lua",
-      "sha256": "f51ba159f995bf394a15f780522dcaa6c7ef0b7fa3f9c00f63cde9e124717d19"
+      "sha256": "0ab64020e561ce0a6f888dcf8083875f5e0eb11f0c02173af1542d96c767120c"
     },
     {
       "path": "mod/Scripts/pda_page.lua",
@@ -244,7 +244,7 @@
     },
     {
       "path": "mod/Scripts/pda_text.lua",
-      "sha256": "b3d6ddd6634e032d7c798a03119c0efbfee207e7914dcc14e0a7f33a7a3774c7"
+      "sha256": "49facccdf2161f42ecd9f67b65908053e768d70f53f52a16bee0912ebf57c794"
     },
     {
       "path": "mod/Scripts/pda_theme.lua",

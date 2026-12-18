@@ -1,3 +1,19 @@
+# ZoneFPV 0.3.0 RC 4.2
+
+[ZoneFPV-0.3.0-RC4.2.zip](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4.2) · [Setup / Установка](SITE_INSTALL.md)
+
+UE4SS is not included. Install a compatible build separately and enable the EngineTick hook.
+
+UE4SS не входит в комплект. Установите совместимую сборку отдельно и включите хук EngineTick.
+
+The published ZIP is immutable for this documentation update. The main branch also contains revised PDA strings and startup logging. Use the matching manifest for each revision. The tagged ZIP still contains the original documentation.
+
+Изменения в документации, подсказках КПК и журнале внесены в main. Архив релиза не пересобирался. Для установки используйте комплект из одного архива.
+
+SHA-256 · `93097daf359c196bbacd42ef5e11cfa0b23839e8c13e17936d5e22c90dfb6045`
+
+## Historical record — RC3 only
+
 # ZoneFPV 0.3.0 RC3 — prepared prerelease status
 
 Prepared on **2026-11-05**. RC3 is the primary new release candidate. **Publication and remote downloads have not yet been verified in this status snapshot.** Older RC1, RC2 and 0.2.x downloads are retained as archives. Nothing below claims stable status or a passed live-game soak.
@@ -9,7 +25,7 @@ Prepared on **2026-11-05**. RC3 is the primary new release candidate. **Publicat
 - Verified **167 ZIP members**, **166 full-file checksums**, **149 runtime-manifest entries** (145 runtime files and four content containers).
 - All **98 Lua modules** compiled without execution; all **96 identified local import targets** are present. Seven PowerShell scripts parsed. Win64 Setup CheckOnly passed without installing or changing game files.
 - Required **42 native exports** were inspected across the native/sensory DLLs without running game API functions.
-- Package details: RELEASE_VERIFICATION.json, RELEASE_SHA256SUMS.txt and Release-Payload.json. Validation detail: VALIDATION.md.
+- Package details: RC3-VERIFICATION.json, RC3-SHA256SUMS.txt and Release-Payload.json. Validation detail: VALIDATION.md.
 
 ## Tests and source build
 

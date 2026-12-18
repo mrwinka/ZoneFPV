@@ -524,7 +524,7 @@ function M.rows(snapshot,translate)
     toggle('Показывать OSD',s.enabled,'enabled',nil,'Включает все показатели на экране дрона.')
     choice('Шрифт OSD',s.fontChoice,M.fonts,'fontChoice',nil,'Шрифт всех показателей в полёте. В рабочем поле начертание показано условно.')
     row('Элемент OSD',tr(item.label),'status',function()end,
-        'Выберите показатель для настройки.')
+        'Выберите один из 15 показателей для настройки.')
     toggle('Показывать элемент',item.visible,'item',{id=selected,field='visible'},'Видимость выбранного показателя. Нижний прицел настраивается отдельно.')
     slider('Размер элемента',item.size,14,72,1,function(v)return string.format('%d',v)end,'item',{id=selected,field='size'},nil,
         'Размер показателя сохраняется для экрана высотой 900 пикселей и масштабируется с разрешением.')
@@ -537,7 +537,7 @@ function M.rows(snapshot,translate)
     row('Сбросить выбранный элемент',tr('Выполнить'),'action',function()return command('resetItem',{id=selected})end,
         'Возвращает положение, размер, цвет и видимость выбранного показателя.')
     row('Сбросить расположение OSD',tr('Выполнить'),'action',function()return command('resetLayout',{})end,
-        'Возвращает показатели и оба прицела к исходному виду. Шрифт и общий переключатель сохраняются.')
+        'Возвращает 15 показателей и оба прицела к исходному виду. Шрифт и общий переключатель сохраняются.')
     return rows
 end
 return M

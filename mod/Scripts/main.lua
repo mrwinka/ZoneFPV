@@ -2035,4 +2035,4 @@ end
 local scheduled=scheduler.start(pump,0.004)
 log(scheduled and 'Camera scheduler: EngineTick only / one Lua callback per frame / 4 ms minimum' or 'Camera scheduler failed; install runtime settings and see dispatch error above')
 log('Loaded. Configure pilot, reset and artifact collection actions in the menu. Input bridge required; physics 240 Hz.')
-log('ZoneFPV 0.3.0 RC4: thermal effects initialize during FPV flight.')
+log('ZoneFPV 0.3.0 RC 4.2: thermal effects initialize during FPV flight.')

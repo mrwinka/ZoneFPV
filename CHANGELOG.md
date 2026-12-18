@@ -1,3 +1,17 @@
+# [ZoneFPV 0.3.0 RC 4.2](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4.2) · 2026-12-14
+
+## What’s new in 0.3.0 RC 4.2
+
+- **Returning from FPV.** Improved ground checks reduce the risk of your character falling through the terrain when you leave FPV.
+- **Draw distance.** Improved how the mod handles changes during flight. The effective distance can still fall short of your setting when memory is limited.
+- **Mouse wheel support.** Scroll through long lists and settings panels in the PDA and F6 menus.
+- **Drone destruction.** Fixed an issue where a drone in Kamikaze or Combined mode could disappear without an explosion when its health reached zero, including from radiation damage.
+- **OSD editor.** All 12 color names and the RSSI label are now localized in all five interface languages.
+
+## RC 4.1 · 2026-12-13
+
+Improved armour rendering, flight transitions and UI behaviour.
+
 # ZoneFPV 0.3.0 RC4 · 2026-12-13
 
 ## RC4 highlights
@@ -65,14 +79,14 @@ Short pauses can still occur when entering or leaving FPV.
 
 ## RC1 debug v55 — 2026-10-08
 
-- Show all14 OSD indicators in a vertical scrollable PDA selector; synchronize list, preview and inspector, and label the display toggle «Отображать».
+- Show all 14 OSD indicators in a vertical scrollable PDA selector; synchronize list, preview and inspector, and label the display toggle «Отображать».
 - Correct loaded NPC mesh compatibility with UE4SS missing-field sentinels and use live collider bounds for degenerate skeletal poses.
 - Add an actual discovery-to-publisher runtime-contract regression; retain invalid-target and stale-frame filtering.
 - Rebuild helper55 and preserve native51/current preferences. See DEBUG_V55_REPORT_RU.md.
 
 ## RC1 debug v54 — 2026-10-08
 
-- Remove per-call Lua argument tables/closures in14 protected engine wrappers; retain nil arguments, return shapes and failure isolation.
+- Remove per-call Lua argument tables/closures in 14 protected engine wrappers; retain nil arguments, return shapes and failure isolation.
 - Skip hidden PDA OSD geometry/rendering and duplicate snapshot preview generation; avoid idle controller reads while external F6 is closed.
 - Remove unused legacy external PDA tool IPC polling. Respect explicit CLI device selection without recurring WinMM discovery.
 - Rebuild helper54, preserve native51 and current settings; retain current-frame scanner behavior. See DEBUG_V54_REPORT_RU.md.

@@ -1,3 +1,43 @@
+# ZoneFPV 0.3.0 RC 4.2
+
+[ZoneFPV-0.3.0-RC4.2.zip](https://github.com/mrwinka/ZoneFPV/releases/tag/v0.3.0-rc4.2) · [Setup / Установка](SITE_INSTALL.md)
+
+UE4SS is not included. Install a compatible build separately and enable the EngineTick hook.
+
+UE4SS не входит в комплект. Установите совместимую сборку отдельно и включите хук EngineTick.
+
+## What’s new in 0.3.0 RC 4.2
+
+- **Returning from FPV.** Improved ground checks reduce the risk of your character falling through the terrain when you leave FPV.
+- **Draw distance.** Improved how the mod handles changes during flight. The effective distance can still fall short of your setting when memory is limited.
+- **Mouse wheel support.** Scroll through long lists and settings panels in the PDA and F6 menus.
+- **Drone destruction.** Fixed an issue where a drone in Kamikaze or Combined mode could disappear without an explosion when its health reached zero, including from radiation damage.
+- **OSD editor.** All 12 color names and the RSSI label are now localized in all five interface languages.
+
+### Highlights from RC 4 and RC 4.1
+
+Camera movement is smoother between physics updates. Earlier updates improved armor rendering, transitions into and out of FPV, and distant terrain near Cordon and the Chornobyl Nuclear Power Plant. You can start flying while thermal vision initializes. The PDA and F6 menus have separate settings for radiation effects with Geiger counter audio and radiation damage to the drone.
+
+## Что нового в 0.3.0 RC 4.2
+
+- **Возврат из FPV.** Улучшена проверка поверхности под персонажем при выходе из режима дрона. Это снижает риск провалиться под землю.
+- **Дальность прорисовки.** Улучшена обработка изменений дальности во время полёта. Если памяти недостаточно, фактическая дальность по-прежнему может быть ниже выбранной.
+- **Прокрутка колёсиком.** В КПК и меню F6 теперь можно прокручивать длинные списки и панели с настройками.
+- **Уничтожение дрона.** Исправлен случай, когда в режиме камикадзе или комбинированном режиме дрон исчезал без взрыва при потере последней единицы прочности, например от радиации.
+- **Редактор OSD.** Названия всех 12 цветов и пояснение к RSSI переведены на все пять языков интерфейса.
+
+### Из предыдущих обновлений RC 4 и RC 4.1
+
+Камера движется плавнее между шагами симуляции. Улучшены отображение брони персонажа, переходы в режим FPV и обратно, а также прорисовка дальнего ландшафта у Кордона и ЧАЭС. Полёт можно начать, пока инициализируется тепловизор. В КПК и F6 эффекты радиации со звуком счётчика Гейгера и урон дрону от радиации настраиваются отдельно.
+
+The PDA and F6 menus offer Night Vision and 10 thermal palettes. NIR, SWIR and IR LED are internal identifiers. Saved selections for these three map to Night Vision in RC 4.2.
+
+В КПК и F6 доступны ночное видение и 10 палитр тепловизора. NIR, SWIR и IR LED остались в коде как внутренние идентификаторы. В RC 4.2 этим значениям в старых настройках соответствует ночное видение.
+
+SHA-256 · `93097daf359c196bbacd42ef5e11cfa0b23839e8c13e17936d5e22c90dfb6045`
+
+## Previous releases / Предыдущие версии
+
 # ZoneFPV 0.3.0 RC3
 
 **RC3 is a prerelease / release candidate, not a stable release.** Fly an FPV drone using a USB transmitter or gamepad. The F6 settings menu is also available inside **PDA → ZoneFPV**, with shared preferences.
@@ -28,7 +68,7 @@ When a native thermal **restoration** operation reaches its time limit, its resp
 - **White distant terrain/areas have not been confirmed fixed.**
 - Adaptive loading **reduces applied distance under memory pressure**, while retaining the requested choice. It cannot guarantee missing geometry, foliage or collision; increased range also costs memory.
 - **Long live soak testing and thermal vision after repeated FPV flights are not confirmed fixed or fully validated.** Do not read the RC3 label as a universal crash, FPS or compatibility guarantee.
-- NIR/SWIR, build physics and battery behaviour are approximations. Alternative FPV has reduced remote simulation.
+- Build physics and battery behaviour are approximations. Alternative FPV has reduced remote simulation.
 
 ## Install / update
 
@@ -73,7 +113,7 @@ Defaults: **F6 settings · F8 enter/leave FPV · F9 return to launch**. Buttons 
 - **Исправление белых дальних участков мира не подтверждено.**
 - Адаптивная подгрузка **снижает фактически применённую дальность при нехватке памяти**, сохраняя выбранное значение. Она не гарантирует наличие отсутствующей геометрии, растительности или коллизий; повышенная дальность также расходует память.
 - **Длительная игровая проверка и тепловизор после повторных входов в FPV ещё не подтверждены исправленными и полностью проверенными.** RC3 не означает гарантированное отсутствие вылетов, прирост FPS или совместимость со всеми сборками игры.
-- NIR/SWIR, физика сборки и батарея — приближённые модели. У альтернативного FPV ограничена удалённая симуляция.
+- Физика сборки и батарея — приближённые модели. У альтернативного FPV ограничена удалённая симуляция.
 
 ## Установка / обновление
 
@@ -129,7 +169,7 @@ Kamikaze, grenade-drop and combined combat modes; selectable vision/thermal pale
 
 Updates preserve preferences, calibration and the OSD layout and back up the previous mod. Download the attached installer ZIP; GitHub's automatic Source code archive is for development. No compiler or Python is required by players. UE4SS and other mods are not replaced. Vortex installation is untested.
 
-RC2 remains a release candidate. Automated tests cannot validate every game scene, NPC appearance or other-mod combination. Loading distance can increase RAM/streaming cost and cannot create missing collision; Alternative FPV retains reduced remote simulation. NIR/SWIR and battery behaviour are approximations. Older releases, including the author-tested stable 0.2.0, remain available.
+RC2 remains a release candidate. Automated tests cannot validate every game scene, NPC appearance or other-mod combination. Loading distance can increase RAM/streaming cost and cannot create missing collision; Alternative FPV retains reduced remote simulation. Battery behaviour is approximate. Older releases, including the author-tested stable 0.2.0, remain available.
 
 [Full feature list and source](https://github.com/mrwinka/ZoneFPV) · [Installation / troubleshooting](https://github.com/mrwinka/ZoneFPV/blob/main/SITE_INSTALL.md) · [Nexus Mods](https://www.nexusmods.com/stalker2heartofchornobyl/mods/2799)
 
